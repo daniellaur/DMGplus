@@ -25,7 +25,6 @@ public class ConfigManager {
         cfg.inflateYmin    = finite(cfg.inflateYmin,    def.inflateYmin);
         cfg.inflateYmax    = finite(cfg.inflateYmax,    def.inflateYmax);
         cfg.inflateZ       = finite(cfg.inflateZ,       def.inflateZ);
-        cfg.suppressRadius = finite(cfg.suppressRadius, def.suppressRadius);
         if (cfg.cooldownTicks < 0) cfg.cooldownTicks = def.cooldownTicks;
         return cfg;
     }

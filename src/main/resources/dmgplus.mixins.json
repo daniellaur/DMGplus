@@ -6,9 +6,7 @@
   "mixins": [
   ],
   "client": [
-    "BoostPadMixin",
-    "EntityPushMixin",
-    "PositionCorrectMixin"
+    "BoostPadMixin"
   ],
   "injectors": {
     "defaultRequire": 1

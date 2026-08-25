@@ -1,29 +1,19 @@
 package github.daniellaur.dmgplus;
 
-import github.daniellaur.dmgplus.client.DmgplusClient;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
-import net.minecraft.entity.Entity;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 public class WallCollisionHandler {
 
-    private static final Map<UUID, Integer> cooldowns = new HashMap<>();
-
-    public static int     suppressTicks           = 0;
-    public static int     recentKnockbackTicks     = 0;
-    public static int     recentNearWallTicks      = 0;
-    public static int     authorizedTeleportTicks  = 0;
-    public static int     joinGraceTicks           = 0;
-    public static boolean nearWall                 = false;
+    private static final Map<Long, Integer> cooldowns = new HashMap<>();
 
     public static void register() {
         ClientTickEvents.START_CLIENT_TICK.register(WallCollisionHandler::tick);
@@ -31,37 +21,37 @@ public class WallCollisionHandler {
 
     public static void reset() {
         cooldowns.clear();
-        suppressTicks           = 0;
-        recentKnockbackTicks    = 0;
-        recentNearWallTicks     = 0;
-        authorizedTeleportTicks = 0;
-        joinGraceTicks          = 0;
-        nearWall                = false;
     }
 
     private static Box inflate(Box raw, WallConfig cfg) {
-        return new Box(
-                raw.minX - cfg.inflateX,
-                raw.minY + cfg.inflateYmin,
-                raw.minZ - cfg.inflateZ,
-                raw.maxX + cfg.inflateX,
-                raw.maxY - cfg.inflateYmax,
-                raw.maxZ + cfg.inflateZ
-        );
+        double[] x = clampAxis(raw.minX - cfg.inflateX, raw.maxX + cfg.inflateX);
+        double[] y = clampAxis(raw.minY + cfg.inflateYmin, raw.maxY - cfg.inflateYmax);
+        double[] z = clampAxis(raw.minZ - cfg.inflateZ, raw.maxZ + cfg.inflateZ);
+        return new Box(x[0], y[0], z[0], x[1], y[1], z[1]);
+    }
+
+    /**
+     * Large or negative inflate values can otherwise push min past max on an axis,
+     * producing an inverted Box — Box.intersects() doesn't defend against that, and an
+     * inverted box can match far more often than intended instead of never (observed:
+     * setting every inflate value to -1 still triggered knockback everywhere, instead
+     * of nowhere). Collapsing to a zero-width box at the midpoint is the safe fallback.
+     */
+    private static double[] clampAxis(double min, double max) {
+        if (min > max) {
+            double mid = (min + max) / 2.0;
+            return new double[]{mid, mid};
+        }
+        return new double[]{min, max};
     }
 
     private static void tick(MinecraftClient client) {
         if (client.player == null || client.world == null) return;
         if (client.player.isSpectator()) return;
-        if (suppressTicks > 0) suppressTicks--;
-        if (recentKnockbackTicks > 0) recentKnockbackTicks--;
-        if (recentNearWallTicks > 0) recentNearWallTicks--;
-        if (authorizedTeleportTicks > 0) authorizedTeleportTicks--;
-        if (joinGraceTicks > 0) joinGraceTicks--;
 
-        Iterator<Map.Entry<UUID, Integer>> it = cooldowns.entrySet().iterator();
+        Iterator<Map.Entry<Long, Integer>> it = cooldowns.entrySet().iterator();
         while (it.hasNext()) {
-            Map.Entry<UUID, Integer> e = it.next();
+            Map.Entry<Long, Integer> e = it.next();
             if (e.getValue() <= 1) it.remove();
             else e.setValue(e.getValue() - 1);
         }
@@ -69,47 +59,32 @@ public class WallCollisionHandler {
         WallConfig cfg = ConfigManager.get();
         ClientPlayerEntity player = client.player;
 
-        double suppressRadiusSq = cfg.suppressRadius * cfg.suppressRadius;
-        boolean foundNearWall = false;
-
-        if (!WallRegistry.isEmpty()) {
+        if (WallSimulator.isActive() || WallSimulatorMg.isActive()) {
             Box playerBox = inflate(player.getBoundingBox(), cfg);
-            for (Entity entity : client.world.getEntities()) {
-                if (!WallRegistry.isWall(entity.getUuid())) continue;
+            // Namespaced so the two independent simulators' instance-id counters
+            // (each restarting from 1) can never collide in the shared cooldown map.
+            List<WallSimulator.SolidCell> mainCells = WallSimulator.isActive()
+                    ? WallSimulator.solidCells() : List.of();
+            List<WallSimulator.SolidCell> mgCells = WallSimulatorMg.isActive()
+                    ? WallSimulatorMg.solidCells() : List.of();
 
-                Double simX = WallSimulator.getSimulatedX(entity.getUuid());
-                double wallX = simX != null ? simX : entity.getX();
-
-                double dx = player.getX() - wallX;
-                double dy = player.getY() - entity.getY();
-                double dz = player.getZ() - entity.getZ();
-                if (dx * dx + dy * dy + dz * dz <= suppressRadiusSq) foundNearWall = true;
-
-                Box rawBox = entity.getBoundingBox();
-                double boxCenterX = (rawBox.minX + rawBox.maxX) / 2.0;
-                Box wallBox = inflate(rawBox.offset(wallX - boxCenterX, 0, 0), cfg);
-                handleWall(player, playerBox, wallBox, entity.getUuid(), cfg);
+            for (WallSimulator.SolidCell cell : mainCells) {
+                long cellKey = (cell.wallInstanceId() * 100_000L + cell.cellIndex()) * 2;
+                handleWall(player, playerBox, inflate(cell.box(), cfg), cellKey, cfg);
             }
-        }
-
-        nearWall = foundNearWall;
-        if (foundNearWall) recentNearWallTicks = 100;
-
-        if (cfg.suppressRubberband && authorizedTeleportTicks == 0 && joinGraceTicks == 0
-                && (foundNearWall || recentKnockbackTicks > 0)) {
-            if (ClientPlayNetworking.canSend(DmgplusClient.PLAYER_KB_ID)) {
-                ClientPlayNetworking.send(new DmgplusClient.KbPayload(
-                        player.getX(), player.getY(), player.getZ()));
+            for (WallSimulator.SolidCell cell : mgCells) {
+                long cellKey = (cell.wallInstanceId() * 100_000L + cell.cellIndex()) * 2 + 1;
+                handleWall(player, playerBox, inflate(cell.box(), cfg), cellKey, cfg);
             }
         }
     }
 
     private static void handleWall(ClientPlayerEntity player, Box playerBox, Box wallBox,
-                                   UUID wallId, WallConfig cfg) {
+                                   long cellKey, WallConfig cfg) {
         if (!cfg.knockbackEnabled) return;
         if (!playerBox.intersects(wallBox)) return;
 
-        if (cooldowns.containsKey(wallId)) return;
+        if (cooldowns.containsKey(cellKey)) return;
 
         Vec3d vel = player.getVelocity();
 
@@ -123,10 +98,7 @@ public class WallCollisionHandler {
         player.setVelocity(newX, newY, newZ);
 
         if (cfg.cooldownTicks > 0) {
-            cooldowns.put(wallId, cfg.cooldownTicks);
+            cooldowns.put(cellKey, cfg.cooldownTicks);
         }
-
-        suppressTicks        = Math.max(suppressTicks, cfg.cooldownTicks + 20);
-        recentKnockbackTicks = Math.max(recentKnockbackTicks, 100);
     }
 }

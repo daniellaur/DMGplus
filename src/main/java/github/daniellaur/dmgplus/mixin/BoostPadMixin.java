@@ -1,17 +1,15 @@
 package github.daniellaur.dmgplus.mixin;
 
 import github.daniellaur.dmgplus.BoostPadConfig;
-import github.daniellaur.dmgplus.BoostPadRegistry;
+import github.daniellaur.dmgplus.BoostPadHandler;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.sound.PositionedSoundInstance;
 import net.minecraft.client.sound.SoundInstance;
 import net.minecraft.entity.LivingEntity;
-import net.minecraft.registry.Registries;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvent;
 import net.minecraft.util.Identifier;
-import net.minecraft.util.math.BlockPos;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -28,7 +26,7 @@ public class BoostPadMixin {
 
         ClientPlayerEntity player = client.player;
 
-        BoostPadConfig cfg = getBoostPadUnder(client, player);
+        BoostPadConfig cfg = BoostPadHandler.consumeRecentPad();
         if (cfg == null) return;
 
         double yawRad = Math.toRadians(player.getYaw());
@@ -47,21 +45,5 @@ public class BoostPadMixin {
                 ));
             }
         }
-    }
-
-    private static BoostPadConfig getBoostPadUnder(MinecraftClient client, ClientPlayerEntity player) {
-        int y = BlockPos.ofFloored(player.getX(), player.getY() - 0.2, player.getZ()).getY();
-        double r = 0.3;
-        for (double dx : new double[]{-r, r}) {
-            for (double dz : new double[]{-r, r}) {
-                int bx = (int) Math.floor(player.getX() + dx);
-                int bz = (int) Math.floor(player.getZ() + dz);
-                String blockId = Registries.BLOCK.getId(
-                        client.world.getBlockState(new BlockPos(bx, y, bz)).getBlock()).toString();
-                BoostPadConfig cfg = BoostPadRegistry.get(blockId);
-                if (cfg != null) return cfg;
-            }
-        }
-        return null;
     }
 }
