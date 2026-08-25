@@ -5,7 +5,7 @@
 ~~----------------------------------------------------------------------------------------------------------------------------------~~
 
 ## 🧱 Block Dash: Client Sided Walls
-Walls are fully client sided, this removes wall rubberbanding and gives perfect wall knockback. This is accomplished by rendering the walls only on the client ones they are spawned on the server. This causes zero delay between the walls and the client, because they are on the client. The knockback walls apply when hit are also generated from the client, causing zero knockback delay.
+Block Dash from start to end in client sided. This removes wall rubberbanding, gives perfect wall knockback and makes walls spawn perfectly timed. This is accomplished by sending a seed at the start of the game to the client, which the client decodes so every player sees the same combination of walls. The server is doing no work during the game; the wall visuals, physics and knockback all take place on the client.
 
 ## 🔫 Cow Strike: Client Sided Hitscan
 Hitscan in Cow Strike if fully client sided. The client registers if the shooter hit a player with the DMG-47. It sends this packet to the server and damages the victim. Fighting players with higher ping can cause damage delay for the victim, since it takes time for this packet to travel to the server.
