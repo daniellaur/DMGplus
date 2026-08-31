@@ -1,10 +1,10 @@
 package github.daniellaur.dmgplus;
 
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.network.ClientPlayerEntity;
-import net.minecraft.registry.Registries;
-import net.minecraft.util.math.BlockPos;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 
 public class BoostPadHandler {
 
@@ -27,8 +27,8 @@ public class BoostPadHandler {
         ticksOffPad = GRACE_TICKS + 1;
     }
 
-    private static void tick(MinecraftClient client) {
-        if (client.player == null || client.world == null) return;
+    private static void tick(Minecraft client) {
+        if (client.player == null || client.level == null) return;
 
         BoostPadConfig cfg = getBoostPadUnder(client, client.player);
         if (cfg != null) {
@@ -51,15 +51,15 @@ public class BoostPadHandler {
         return cfg;
     }
 
-    private static BoostPadConfig getBoostPadUnder(MinecraftClient client, ClientPlayerEntity player) {
-        int y = BlockPos.ofFloored(player.getX(), player.getY() - 0.2, player.getZ()).getY();
+    private static BoostPadConfig getBoostPadUnder(Minecraft client, LocalPlayer player) {
+        int y = BlockPos.containing(player.getX(), player.getY() - 0.2, player.getZ()).getY();
         double r = 0.3;
         for (double dx : new double[]{-r, r}) {
             for (double dz : new double[]{-r, r}) {
                 int bx = (int) Math.floor(player.getX() + dx);
                 int bz = (int) Math.floor(player.getZ() + dz);
-                String blockId = Registries.BLOCK.getId(
-                        client.world.getBlockState(new BlockPos(bx, y, bz)).getBlock()).toString();
+                String blockId = BuiltInRegistries.BLOCK.getKey(
+                        client.level.getBlockState(new BlockPos(bx, y, bz)).getBlock()).toString();
                 BoostPadConfig cfg = BoostPadRegistry.get(blockId);
                 if (cfg != null) return cfg;
             }

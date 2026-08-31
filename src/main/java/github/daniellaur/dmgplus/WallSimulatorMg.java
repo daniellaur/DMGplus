@@ -1,19 +1,18 @@
 package github.daniellaur.dmgplus;
 
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.world.ClientWorld;
-import net.minecraft.entity.Entity;
-import net.minecraft.entity.EntityType;
-import net.minecraft.entity.decoration.ArmorStandEntity;
-import net.minecraft.entity.decoration.DisplayEntity;
-import net.minecraft.entity.mob.ShulkerEntity;
-import net.minecraft.registry.Registries;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.math.Box;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.Display;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.monster.Shulker;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -33,7 +32,7 @@ import java.util.List;
  */
 public class WallSimulatorMg {
 
-    private static final Identifier ARENA_DIMENSION = Identifier.of("minecraft", "overworld");
+    private static final Identifier ARENA_DIMENSION = Identifier.fromNamespaceAndPath("minecraft", "overworld");
 
     private static final double SPAWN_X   = 9980.0;
     private static final double DESPAWN_X = 10023.0;
@@ -94,9 +93,17 @@ public class WallSimulatorMg {
         final int shapeIndex;
         double x;
         boolean queuedNext = false;
+        // Whether real client-local entities currently exist for this wall. Entities are
+        // only created once the wall's chunk is actually loaded on this client — adding
+        // them into an unloaded chunk (e.g. a player still standing at the far-away
+        // world spawn while the practice arena keeps simulating in the background) gets
+        // silently dropped once the real chunk data arrives and replaces the placeholder
+        // the entity was tracked against, leaving the wall permanently invisible even
+        // after the player later travels there. See syncVisuals().
+        boolean materialized = false;
         // One armor stand per solid-or-blocker cell per thickness layer — repositioned
         // every tick.
-        final List<ArmorStandEntity> mounts = new ArrayList<>();
+        final List<ArmorStand> mounts = new ArrayList<>();
         // Parallel to mounts; null for a blocker-only cell (real collision, no visible
         // block) so a too-short-to-stand-in gap can't be crawled/crouched through.
         // Displays don't follow a vehicle via startRiding() the way normal entities do,
@@ -151,11 +158,9 @@ public class WallSimulatorMg {
             speed = speedHistory.get(speedHistory.size() - 1).speed();
         }
 
-        ClientWorld world = MinecraftClient.getInstance().world;
+        ClientLevel world = Minecraft.getInstance().level;
         if (world != null) {
-            for (ActiveWall wall : walls) {
-                materializeVisuals(wall, world);
-            }
+            syncVisuals(world);
         }
     }
 
@@ -187,7 +192,7 @@ public class WallSimulatorMg {
                 if (!isBlocked(solid, needsBlocker, i)) continue;
                 double y = BASE_Y + PASSENGER_Y_OFFSET_ESTIMATE + cells[i].y();
                 double z = BASE_Z + cells[i].z() + MOUNT_Z_OFFSET;
-                Box box = new Box(backX - 0.5, y, z - 0.5, wall.x + 0.5, y + 1.0, z + 0.5);
+                AABB box = new AABB(backX - 0.5, y, z - 0.5, wall.x + 0.5, y + 1.0, z + 0.5);
                 out.add(new WallSimulator.SolidCell(wall.instanceId, i, box));
             }
         }
@@ -218,22 +223,23 @@ public class WallSimulatorMg {
         return airGap + thisThickness - 1;
     }
 
-    private static void tick(MinecraftClient client) {
+    private static void tick(Minecraft client) {
         if (!active) return;
-        if (client.world == null) return;
-        if (!client.world.getRegistryKey().getValue().equals(ARENA_DIMENSION)) return;
-        advanceOneTick(client.world);
+        if (client.level == null) return;
+        if (!client.level.dimension().identifier().equals(ARENA_DIMENSION)) return;
+        advanceOneTick(client.level);
     }
 
     /**
-     * One simulation step. With {@code world == null} this only updates the logical
-     * wall.x bookkeeping (used by the replay in {@link #start}); with a real world it
-     * also creates/moves/removes the client-local visual entities.
+     * One simulation step. The logical wall.x bookkeeping always runs, regardless of
+     * whether a real world is available (used by the replay in {@link #start}) or
+     * whether the arena chunk is currently loaded — that way a wall's position never
+     * drifts out of sync just because nobody's nearby to see it. Visual entities are
+     * synced separately, once, at the end (see {@link #syncVisuals}).
      */
-    private static void advanceOneTick(ClientWorld world) {
+    private static void advanceOneTick(ClientLevel world) {
         if (walls.isEmpty()) {
-            ActiveWall wall = spawnWallLogical();
-            if (world != null) materializeVisuals(wall, world);
+            spawnWallLogical();
         }
 
         for (ActiveWall wall : walls) {
@@ -251,24 +257,50 @@ public class WallSimulatorMg {
             }
         }
         for (int i = 0; i < toQueue.size(); i++) {
-            ActiveWall wall = spawnWallLogical();
-            if (world != null) materializeVisuals(wall, world);
+            spawnWallLogical();
         }
 
         List<ActiveWall> toRemove = new ArrayList<>();
         for (ActiveWall wall : walls) {
             if (wall.x >= DESPAWN_X) {
                 toRemove.add(wall);
-            } else if (world != null) {
-                updateMountPositions(wall);
             }
         }
         for (ActiveWall wall : toRemove) {
-            for (Entity entity : wall.allEntities) {
-                entity.discard();
-            }
+            if (wall.materialized) dematerialize(wall);
             walls.remove(wall);
         }
+
+        if (world != null) {
+            syncVisuals(world);
+        }
+    }
+
+    /**
+     * Creates visuals for any wall whose chunk just became loaded (including one that
+     * was already logically active but never got to materialize — e.g. a player
+     * teleporting straight into the arena from far away), tears down visuals for any
+     * wall whose chunk is no longer loaded (so we're not silently leaking entities into
+     * a chunk that's about to unload from under them), and otherwise just repositions
+     * the ones already materialized.
+     */
+    private static void syncVisuals(ClientLevel world) {
+        for (ActiveWall wall : walls) {
+            boolean loaded = isChunkLoaded(world, wall.x);
+            if (loaded && !wall.materialized) {
+                materializeVisuals(wall, world);
+            } else if (!loaded && wall.materialized) {
+                dematerialize(wall);
+            } else if (wall.materialized) {
+                updateMountPositions(wall);
+            }
+        }
+    }
+
+    private static boolean isChunkLoaded(ClientLevel world, double x) {
+        int chunkX = (int) Math.floor(x) >> 4;
+        int chunkZ = (int) Math.floor(BASE_Z) >> 4;
+        return world.hasChunk(chunkX, chunkZ);
     }
 
     private static ActiveWall spawnWallLogical() {
@@ -279,7 +311,10 @@ public class WallSimulatorMg {
         return wall;
     }
 
-    private static void materializeVisuals(ActiveWall wall, ClientWorld world) {
+    private static void materializeVisuals(ActiveWall wall, ClientLevel world) {
+        if (wall.materialized) return;
+        wall.materialized = true;
+
         boolean[] solid = WallShapeDataMg.solidCells(wall.shapeIndex);
         WallShapeData.Cell[] cells = WallShapeDataMg.cells();
         if (solid == null) return;
@@ -296,40 +331,51 @@ public class WallSimulatorMg {
         }
     }
 
+    /** Tears down a wall's real entities without forgetting its logical state, so materializeVisuals() can recreate them later. */
+    private static void dematerialize(ActiveWall wall) {
+        for (Entity entity : wall.allEntities) {
+            entity.discard();
+        }
+        wall.mounts.clear();
+        wall.displays.clear();
+        wall.allEntities.clear();
+        wall.materialized = false;
+    }
+
     /** x/y/z here is the "grid" position — the mount/shulker and display each apply their own offset from it. */
-    private static void spawnMount(ClientWorld world, ActiveWall wall,
+    private static void spawnMount(ClientLevel world, ActiveWall wall,
                                     double x, double y, double z, BlockState state, boolean withDisplay) {
         double mountZ = z + MOUNT_Z_OFFSET;
 
-        ArmorStandEntity mount = new ArmorStandEntity(EntityType.ARMOR_STAND, world);
+        ArmorStand mount = new ArmorStand(EntityTypes.ARMOR_STAND, world);
         mount.setId(nextLocalEntityId());
         mount.setInvisible(true);
         mount.setInvulnerable(true);
         mount.setSilent(true);
         mount.setNoGravity(true);
-        mount.setPosition(x, y, mountZ);
+        mount.setPos(x, y, mountZ);
         world.addEntity(mount);
         wall.mounts.add(mount);
         wall.allEntities.add(mount);
 
-        ShulkerEntity shulker = new ShulkerEntity(EntityType.SHULKER, world);
+        Shulker shulker = new Shulker(EntityTypes.SHULKER, world);
         shulker.setId(nextLocalEntityId());
         shulker.setInvisible(true);
-        shulker.setAiDisabled(true);
+        shulker.setNoAi(true);
         shulker.setSilent(true);
         shulker.setInvulnerable(true);
-        shulker.setPosition(x, y, mountZ);
+        shulker.setPos(x, y, mountZ);
         world.addEntity(shulker);
         shulker.startRiding(mount);
         wall.allEntities.add(shulker);
 
         if (withDisplay) {
-            DisplayEntity.BlockDisplayEntity display =
-                    new DisplayEntity.BlockDisplayEntity(EntityType.BLOCK_DISPLAY, world);
+            Display.BlockDisplay display =
+                    new Display.BlockDisplay(EntityTypes.BLOCK_DISPLAY, world);
             display.setId(nextLocalEntityId());
             display.setBlockState(state);
             display.setInvulnerable(true);
-            display.setPosition(x + DISPLAY_X_OFFSET, y + PASSENGER_Y_OFFSET_ESTIMATE, z);
+            display.setPos(x + DISPLAY_X_OFFSET, y + PASSENGER_Y_OFFSET_ESTIMATE, z);
             world.addEntity(display);
             wall.displays.add(display);
             wall.allEntities.add(display);
@@ -350,10 +396,10 @@ public class WallSimulatorMg {
             if (!isBlocked(solid, needsBlocker, i)) continue;
             for (int k = 0; k < thickness && index < wall.mounts.size(); k++, index++) {
                 double x = wall.x - k, y = BASE_Y + cells[i].y(), z = BASE_Z + cells[i].z();
-                wall.mounts.get(index).setPosition(x, y, z + MOUNT_Z_OFFSET);
+                wall.mounts.get(index).setPos(x, y, z + MOUNT_Z_OFFSET);
                 Entity display = wall.displays.get(index);
                 if (display != null) {
-                    display.setPosition(x + DISPLAY_X_OFFSET, y + PASSENGER_Y_OFFSET_ESTIMATE, z);
+                    display.setPos(x + DISPLAY_X_OFFSET, y + PASSENGER_Y_OFFSET_ESTIMATE, z);
                 }
             }
         }
@@ -379,7 +425,7 @@ public class WallSimulatorMg {
         } else {
             colorName = "orange";
         }
-        Block block = Registries.BLOCK.get(Identifier.of("minecraft", colorName + "_concrete_powder"));
-        return block.getDefaultState();
+        Block block = BuiltInRegistries.BLOCK.getValue(Identifier.fromNamespaceAndPath("minecraft", colorName + "_concrete_powder"));
+        return block.defaultBlockState();
     }
 }

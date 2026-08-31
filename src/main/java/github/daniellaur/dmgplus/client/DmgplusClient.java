@@ -15,97 +15,97 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.network.packet.CustomPayload;
-import net.minecraft.util.Identifier;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
 
 import java.util.List;
 import java.util.UUID;
 
 public class DmgplusClient implements ClientModInitializer {
 
-    public static final CustomPayload.Id<WallSeedPayload> WALL_SEED_ID =
-            new CustomPayload.Id<>(Identifier.of("blockdash", "wall_seed"));
-    public static final CustomPayload.Id<WallStopPayload> WALL_STOP_ID =
-            new CustomPayload.Id<>(Identifier.of("blockdash", "wall_stop"));
-    public static final CustomPayload.Id<WallSeedMgPayload> WALL_SEED_MG_ID =
-            new CustomPayload.Id<>(Identifier.of("blockdash", "wall_seed_mg"));
-    public static final CustomPayload.Id<WallStopMgPayload> WALL_STOP_MG_ID =
-            new CustomPayload.Id<>(Identifier.of("blockdash", "wall_stop_mg"));
-    public static final CustomPayload.Id<ConfigPayload> WALL_CONFIG_ID =
-            new CustomPayload.Id<>(Identifier.of("blockdash", "config"));
-    public static final CustomPayload.Id<HelloPayload> HELLO_ID =
-            new CustomPayload.Id<>(Identifier.of("blockdash", "hello"));
-    public static final CustomPayload.Id<WallVelocityPayload> WALL_VELOCITY_ID =
-            new CustomPayload.Id<>(Identifier.of("blockdash", "wall_velocity"));
+    public static final CustomPacketPayload.Type<WallSeedPayload> WALL_SEED_ID =
+            new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath("blockdash", "wall_seed"));
+    public static final CustomPacketPayload.Type<WallStopPayload> WALL_STOP_ID =
+            new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath("blockdash", "wall_stop"));
+    public static final CustomPacketPayload.Type<WallSeedMgPayload> WALL_SEED_MG_ID =
+            new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath("blockdash", "wall_seed_mg"));
+    public static final CustomPacketPayload.Type<WallStopMgPayload> WALL_STOP_MG_ID =
+            new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath("blockdash", "wall_stop_mg"));
+    public static final CustomPacketPayload.Type<ConfigPayload> WALL_CONFIG_ID =
+            new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath("blockdash", "config"));
+    public static final CustomPacketPayload.Type<HelloPayload> HELLO_ID =
+            new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath("blockdash", "hello"));
+    public static final CustomPacketPayload.Type<WallVelocityPayload> WALL_VELOCITY_ID =
+            new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath("blockdash", "wall_velocity"));
 
-    public static final CustomPayload.Id<BoostPadConfigPayload> BOOSTPAD_CONFIG_ID =
-            new CustomPayload.Id<>(Identifier.of("boostpads", "config"));
-    public static final CustomPayload.Id<SpeedPadConfigPayload> SPEEDPAD_CONFIG_ID =
-            new CustomPayload.Id<>(Identifier.of("boostpads", "speedpad_config"));
-    public static final CustomPayload.Id<SpeedPadActivatePayload> SPEEDPAD_ACTIVATE_ID =
-            new CustomPayload.Id<>(Identifier.of("boostpads", "speedpad_activate"));
+    public static final CustomPacketPayload.Type<BoostPadConfigPayload> BOOSTPAD_CONFIG_ID =
+            new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath("boostpads", "config"));
+    public static final CustomPacketPayload.Type<SpeedPadConfigPayload> SPEEDPAD_CONFIG_ID =
+            new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath("boostpads", "speedpad_config"));
+    public static final CustomPacketPayload.Type<SpeedPadActivatePayload> SPEEDPAD_ACTIVATE_ID =
+            new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath("boostpads", "speedpad_activate"));
 
-    public static final CustomPayload.Id<BorderTintPayload> BORDER_TINT_ID =
-            new CustomPayload.Id<>(Identifier.of("roundworldborder", "tint"));
+    public static final CustomPacketPayload.Type<BorderTintPayload> BORDER_TINT_ID =
+            new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath("roundworldborder", "tint"));
 
-    public static final CustomPayload.Id<ShootPayload> COWSTRIKE_SHOOT_ID =
-            new CustomPayload.Id<>(Identifier.of("cowstrike", "shoot"));
-    public static final CustomPayload.Id<StatePayload> COWSTRIKE_STATE_ID =
-            new CustomPayload.Id<>(Identifier.of("cowstrike", "state"));
+    public static final CustomPacketPayload.Type<ShootPayload> COWSTRIKE_SHOOT_ID =
+            new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath("cowstrike", "shoot"));
+    public static final CustomPacketPayload.Type<StatePayload> COWSTRIKE_STATE_ID =
+            new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath("cowstrike", "state"));
 
-    public record WallSeedPayload(long seed, long elapsedMillis) implements CustomPayload {
-        @Override public CustomPayload.Id<WallSeedPayload> getId() { return WALL_SEED_ID; }
+    public record WallSeedPayload(long seed, long elapsedMillis) implements CustomPacketPayload {
+        @Override public CustomPacketPayload.Type<WallSeedPayload> type() { return WALL_SEED_ID; }
     }
 
-    public record WallStopPayload() implements CustomPayload {
-        @Override public CustomPayload.Id<WallStopPayload> getId() { return WALL_STOP_ID; }
+    public record WallStopPayload() implements CustomPacketPayload {
+        @Override public CustomPacketPayload.Type<WallStopPayload> type() { return WALL_STOP_ID; }
     }
 
     public record WallSeedMgPayload(long seed, long elapsedMillis,
-                                     List<WallSimulatorMg.SpeedPoint> speedHistory) implements CustomPayload {
-        @Override public CustomPayload.Id<WallSeedMgPayload> getId() { return WALL_SEED_MG_ID; }
+                                     List<WallSimulatorMg.SpeedPoint> speedHistory) implements CustomPacketPayload {
+        @Override public CustomPacketPayload.Type<WallSeedMgPayload> type() { return WALL_SEED_MG_ID; }
     }
 
-    public record WallStopMgPayload() implements CustomPayload {
-        @Override public CustomPayload.Id<WallStopMgPayload> getId() { return WALL_STOP_MG_ID; }
+    public record WallStopMgPayload() implements CustomPacketPayload {
+        @Override public CustomPacketPayload.Type<WallStopMgPayload> type() { return WALL_STOP_MG_ID; }
     }
 
-    public record ConfigPayload(WallConfig config) implements CustomPayload {
-        @Override public CustomPayload.Id<ConfigPayload> getId() { return WALL_CONFIG_ID; }
+    public record ConfigPayload(WallConfig config) implements CustomPacketPayload {
+        @Override public CustomPacketPayload.Type<ConfigPayload> type() { return WALL_CONFIG_ID; }
     }
 
-    public record HelloPayload(String version) implements CustomPayload {
-        @Override public CustomPayload.Id<HelloPayload> getId() { return HELLO_ID; }
+    public record HelloPayload(String version) implements CustomPacketPayload {
+        @Override public CustomPacketPayload.Type<HelloPayload> type() { return HELLO_ID; }
     }
 
-    public record WallVelocityPayload(double bdSpeed, double mgBdSpeed, boolean sidewaysActive) implements CustomPayload {
-        @Override public CustomPayload.Id<WallVelocityPayload> getId() { return WALL_VELOCITY_ID; }
+    public record WallVelocityPayload(double bdSpeed, double mgBdSpeed, boolean sidewaysActive) implements CustomPacketPayload {
+        @Override public CustomPacketPayload.Type<WallVelocityPayload> type() { return WALL_VELOCITY_ID; }
     }
 
-    public record BoostPadConfigPayload(List<BoostPadConfig> configs) implements CustomPayload {
-        @Override public CustomPayload.Id<BoostPadConfigPayload> getId() { return BOOSTPAD_CONFIG_ID; }
+    public record BoostPadConfigPayload(List<BoostPadConfig> configs) implements CustomPacketPayload {
+        @Override public CustomPacketPayload.Type<BoostPadConfigPayload> type() { return BOOSTPAD_CONFIG_ID; }
     }
 
-    public record SpeedPadConfigPayload(List<SpeedPadConfig> configs) implements CustomPayload {
-        @Override public CustomPayload.Id<SpeedPadConfigPayload> getId() { return SPEEDPAD_CONFIG_ID; }
+    public record SpeedPadConfigPayload(List<SpeedPadConfig> configs) implements CustomPacketPayload {
+        @Override public CustomPacketPayload.Type<SpeedPadConfigPayload> type() { return SPEEDPAD_CONFIG_ID; }
     }
 
-    public record SpeedPadActivatePayload() implements CustomPayload {
-        @Override public CustomPayload.Id<SpeedPadActivatePayload> getId() { return SPEEDPAD_ACTIVATE_ID; }
+    public record SpeedPadActivatePayload() implements CustomPacketPayload {
+        @Override public CustomPacketPayload.Type<SpeedPadActivatePayload> type() { return SPEEDPAD_ACTIVATE_ID; }
     }
 
-    public record BorderTintPayload(boolean outside) implements CustomPayload {
-        @Override public CustomPayload.Id<BorderTintPayload> getId() { return BORDER_TINT_ID; }
+    public record BorderTintPayload(boolean outside) implements CustomPacketPayload {
+        @Override public CustomPacketPayload.Type<BorderTintPayload> type() { return BORDER_TINT_ID; }
     }
 
     public record ShootPayload(double ox, double oy, double oz,
                                 double dx, double dy, double dz,
-                                List<UUID> hits) implements CustomPayload {
-        @Override public CustomPayload.Id<ShootPayload> getId() { return COWSTRIKE_SHOOT_ID; }
+                                List<UUID> hits) implements CustomPacketPayload {
+        @Override public CustomPacketPayload.Type<ShootPayload> type() { return COWSTRIKE_SHOOT_ID; }
     }
 
-    public record StatePayload(boolean inContext, int ammo, boolean reloading, boolean noThrow) implements CustomPayload {
-        @Override public CustomPayload.Id<StatePayload> getId() { return COWSTRIKE_STATE_ID; }
+    public record StatePayload(boolean inContext, int ammo, boolean reloading, boolean noThrow) implements CustomPacketPayload {
+        @Override public CustomPacketPayload.Type<StatePayload> type() { return COWSTRIKE_STATE_ID; }
     }
 
     @Override

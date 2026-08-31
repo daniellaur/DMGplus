@@ -1,19 +1,18 @@
 package github.daniellaur.dmgplus;
 
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.world.ClientWorld;
-import net.minecraft.entity.Entity;
-import net.minecraft.entity.EntityType;
-import net.minecraft.entity.decoration.ArmorStandEntity;
-import net.minecraft.entity.decoration.DisplayEntity;
-import net.minecraft.entity.mob.ShulkerEntity;
-import net.minecraft.registry.Registries;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.math.Box;
-
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.Display;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.monster.Shulker;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -44,7 +43,7 @@ import java.util.List;
  */
 public class WallSimulator {
 
-    private static final Identifier ARENA_DIMENSION = Identifier.of("minecraft", "blockdash");
+    private static final Identifier ARENA_DIMENSION = Identifier.fromNamespaceAndPath("minecraft", "blockdash");
 
     // Anchor geometry, matching the original datapack's marker/spawn constants.
     private static final double SPAWN_X   = -20.0;
@@ -81,11 +80,19 @@ public class WallSimulator {
     // thickness eats into that spawn-to-spawn distance, the actual trigger distance
     // has to add the triggering wall's own thickness back in (see gapAfter()).
     private static final double NORMAL_AIR_GAP  = 9.0;
-    private static final double SPECIAL_AIR_GAP = 4.0; // magenta/orange/red, consecutive within the cluster only
+    private static final double SPECIAL_AIR_GAP = 3.0; // magenta/orange/red, consecutive within the cluster only, at the slowest configured speed
     // Extra air gap specifically entering the cluster (regular->magenta) or leaving it
     // (last special in the cluster, whether orange or red, -> regular) — NOT applied
     // between two special colours within the cluster (e.g. orange->red).
     private static final double CLUSTER_BOUNDARY_EXTRA_GAP = 1.0;
+
+    // The magenta/orange/red gap widens as the match speeds up, so it doesn't get
+    // proportionally harder to react to at high speed: +0.25 blocks of gap for every
+    // +0.05 increase in bd_speed (matching the plugin's bd_speed level spacing —
+    // config.yml's wallSpeed.bd_speed table steps by 0.05 per level), anchored so the
+    // slowest configured speed (0.200, bd_speed level 1) keeps exactly SPECIAL_AIR_GAP.
+    private static final double SPECIAL_GAP_BASE_SPEED  = 0.200;
+    private static final double SPECIAL_GAP_SPEED_SCALE = 5.0; // 0.25 gap / 0.05 speed
 
     // Rough "one new wall roughly every second" heuristic used only to pick a sensible
     // starting slot for a mid-match spectator join — cosmetic only, not gameplay-critical
@@ -123,7 +130,7 @@ public class WallSimulator {
         boolean queuedNext = false;
         // One armor stand per solid-or-blocker cell per thickness layer — repositioned
         // every tick.
-        final List<ArmorStandEntity> mounts = new ArrayList<>();
+        final List<ArmorStand> mounts = new ArrayList<>();
         // Parallel to mounts; null for a blocker-only cell (real collision, no visible
         // block) so a too-short-to-stand-in gap can't be crawled/crouched through.
         // Displays don't follow a vehicle via startRiding() the way normal entities do,
@@ -140,7 +147,7 @@ public class WallSimulator {
         }
     }
 
-    public record SolidCell(long wallInstanceId, int cellIndex, Box box) {}
+    public record SolidCell(long wallInstanceId, int cellIndex, AABB box) {}
 
     private WallSimulator() {}
 
@@ -188,7 +195,7 @@ public class WallSimulator {
                 if (!isBlocked(solid, needsBlocker, i)) continue;
                 double y = BASE_Y + PASSENGER_Y_OFFSET_ESTIMATE + cells[i].y();
                 double z = BASE_Z + cells[i].z() + sidewaysOffset + MOUNT_Z_OFFSET;
-                Box box = new Box(backX - 0.5, y, z - 0.5, wall.x + 0.5, y + 1.0, z + 0.5);
+                AABB box = new AABB(backX - 0.5, y, z - 0.5, wall.x + 0.5, y + 1.0, z + 0.5);
                 out.add(new SolidCell(wall.instanceId, i, box));
             }
         }
@@ -216,7 +223,7 @@ public class WallSimulator {
         boolean nextSpecial = WallScheduleGenerator.colorForSlot(slot + 1) != WallScheduleGenerator.Color.REGULAR;
         double airGap;
         if (thisSpecial && nextSpecial) {
-            airGap = SPECIAL_AIR_GAP;
+            airGap = currentSpecialAirGap();
         } else if (thisSpecial != nextSpecial) {
             airGap = NORMAL_AIR_GAP + CLUSTER_BOUNDARY_EXTRA_GAP;
         } else {
@@ -226,17 +233,23 @@ public class WallSimulator {
         return airGap + thisThickness - 1;
     }
 
-    private static void tick(MinecraftClient client) {
+    /** See SPECIAL_GAP_BASE_SPEED/SPECIAL_GAP_SPEED_SCALE — never scales below the base gap. */
+    private static double currentSpecialAirGap() {
+        return Math.max(SPECIAL_AIR_GAP,
+                SPECIAL_AIR_GAP + SPECIAL_GAP_SPEED_SCALE * (bdSpeed - SPECIAL_GAP_BASE_SPEED));
+    }
+
+    private static void tick(Minecraft client) {
         if (!active) return;
-        if (client.world == null) return;
-        if (!client.world.getRegistryKey().getValue().equals(ARENA_DIMENSION)) return;
+        if (client.level == null) return;
+        if (!client.level.dimension().identifier().equals(ARENA_DIMENSION)) return;
 
         if (sidewaysActive) {
             sidewaysTick = (sidewaysTick + 1) % (2 * SIDEWAYS_HALF_PERIOD_TICKS);
         }
 
         if (walls.isEmpty()) {
-            spawnWall(client.world);
+            spawnWall(client.level);
         }
 
         for (ActiveWall wall : walls) {
@@ -257,7 +270,7 @@ public class WallSimulator {
             }
         }
         for (int i = 0; i < toQueue.size(); i++) {
-            spawnWall(client.world);
+            spawnWall(client.level);
         }
 
         double sidewaysOffset = currentSidewaysOffset();
@@ -281,7 +294,7 @@ public class WallSimulator {
         return (2 * SIDEWAYS_HALF_PERIOD_TICKS - sidewaysTick) * SIDEWAYS_STEP;
     }
 
-    private static void spawnWall(ClientWorld world) {
+    private static void spawnWall(ClientLevel world) {
         int slot = nextSlot++;
         int shapeIndex = WallScheduleGenerator.shapeForSlot(seed, slot);
         ActiveWall wall = new ActiveWall(nextWallInstanceId++, slot, shapeIndex, SPAWN_X);
@@ -306,39 +319,39 @@ public class WallSimulator {
     }
 
     /** x/y/z here is the "grid" position — the mount/shulker and display each apply their own offset from it. */
-    private static void spawnMount(ClientWorld world, ActiveWall wall,
+    private static void spawnMount(ClientLevel world, ActiveWall wall,
                                     double x, double y, double z, BlockState state, boolean withDisplay) {
         double mountZ = z + MOUNT_Z_OFFSET;
 
-        ArmorStandEntity mount = new ArmorStandEntity(EntityType.ARMOR_STAND, world);
+        ArmorStand mount = new ArmorStand(EntityTypes.ARMOR_STAND, world);
         mount.setId(nextLocalEntityId());
         mount.setInvisible(true);
         mount.setInvulnerable(true);
         mount.setSilent(true);
         mount.setNoGravity(true);
-        mount.setPosition(x, y, mountZ);
+        mount.setPos(x, y, mountZ);
         world.addEntity(mount);
         wall.mounts.add(mount);
         wall.allEntities.add(mount);
 
-        ShulkerEntity shulker = new ShulkerEntity(EntityType.SHULKER, world);
+        Shulker shulker = new Shulker(EntityTypes.SHULKER, world);
         shulker.setId(nextLocalEntityId());
         shulker.setInvisible(true);
-        shulker.setAiDisabled(true);
+        shulker.setNoAi(true);
         shulker.setSilent(true);
         shulker.setInvulnerable(true);
-        shulker.setPosition(x, y, mountZ);
+        shulker.setPos(x, y, mountZ);
         world.addEntity(shulker);
         shulker.startRiding(mount);
         wall.allEntities.add(shulker);
 
         if (withDisplay) {
-            DisplayEntity.BlockDisplayEntity display =
-                    new DisplayEntity.BlockDisplayEntity(EntityType.BLOCK_DISPLAY, world);
+            Display.BlockDisplay display =
+                    new Display.BlockDisplay(EntityTypes.BLOCK_DISPLAY, world);
             display.setId(nextLocalEntityId());
             display.setBlockState(state);
             display.setInvulnerable(true);
-            display.setPosition(x + DISPLAY_X_OFFSET, y + PASSENGER_Y_OFFSET_ESTIMATE, z);
+            display.setPos(x + DISPLAY_X_OFFSET, y + PASSENGER_Y_OFFSET_ESTIMATE, z);
             world.addEntity(display);
             wall.displays.add(display);
             wall.allEntities.add(display);
@@ -359,10 +372,10 @@ public class WallSimulator {
             if (!isBlocked(solid, needsBlocker, i)) continue;
             for (int k = 0; k < thickness && index < wall.mounts.size(); k++, index++) {
                 double x = wall.x - k, y = BASE_Y + cells[i].y(), z = BASE_Z + cells[i].z() + sidewaysOffset;
-                wall.mounts.get(index).setPosition(x, y, z + MOUNT_Z_OFFSET);
+                wall.mounts.get(index).setPos(x, y, z + MOUNT_Z_OFFSET);
                 Entity display = wall.displays.get(index);
                 if (display != null) {
-                    display.setPosition(x + DISPLAY_X_OFFSET, y + PASSENGER_Y_OFFSET_ESTIMATE, z);
+                    display.setPos(x + DISPLAY_X_OFFSET, y + PASSENGER_Y_OFFSET_ESTIMATE, z);
                 }
             }
         }
@@ -395,7 +408,7 @@ public class WallSimulator {
         } else {
             colorName = "red";
         }
-        Block block = Registries.BLOCK.get(Identifier.of("minecraft", colorName + "_concrete_powder"));
-        return block.getDefaultState();
+        Block block = BuiltInRegistries.BLOCK.getValue(Identifier.fromNamespaceAndPath("minecraft", colorName + "_concrete_powder"));
+        return block.defaultBlockState();
     }
 }

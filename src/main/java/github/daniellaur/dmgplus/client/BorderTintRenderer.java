@@ -2,13 +2,13 @@ package github.daniellaur.dmgplus.client;
 
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.render.RenderTickCounter;
-import net.minecraft.util.Identifier;
+import net.minecraft.client.DeltaTracker;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.resources.Identifier;
 
 public final class BorderTintRenderer {
 
-    private static final Identifier LAYER_ID = Identifier.of("roundworldborder", "border_tint");
+    private static final Identifier LAYER_ID = Identifier.fromNamespaceAndPath("roundworldborder", "border_tint");
     private static final int STRONG = 0x60FF0000;
     private static final int CLEAR = 0x00FF0000;
     private static final int HORIZONTAL_FADE_STEPS = 16;
@@ -26,13 +26,13 @@ public final class BorderTintRenderer {
         HudElementRegistry.attachElementAfter(VanillaHudElements.MISC_OVERLAYS, LAYER_ID, BorderTintRenderer::render);
     }
 
-    private static void render(DrawContext context, RenderTickCounter tickCounter) {
+    private static void render(GuiGraphicsExtractor context, DeltaTracker tickCounter) {
         if (!outside) {
             return;
         }
 
-        int width = context.getScaledWindowWidth();
-        int height = context.getScaledWindowHeight();
+        int width = context.guiWidth();
+        int height = context.guiHeight();
         int edge = Math.max(20, Math.min(width, height) / 8);
         context.fillGradient(0, 0, width, edge, STRONG, CLEAR);
         context.fillGradient(0, height - edge, width, height, CLEAR, STRONG);

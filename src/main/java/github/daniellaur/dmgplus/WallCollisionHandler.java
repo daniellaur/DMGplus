@@ -1,11 +1,10 @@
 package github.daniellaur.dmgplus;
 
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.network.ClientPlayerEntity;
-import net.minecraft.util.math.Box;
-import net.minecraft.util.math.Vec3d;
-
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -23,11 +22,11 @@ public class WallCollisionHandler {
         cooldowns.clear();
     }
 
-    private static Box inflate(Box raw, WallConfig cfg) {
+    private static AABB inflate(AABB raw, WallConfig cfg) {
         double[] x = clampAxis(raw.minX - cfg.inflateX, raw.maxX + cfg.inflateX);
         double[] y = clampAxis(raw.minY + cfg.inflateYmin, raw.maxY - cfg.inflateYmax);
         double[] z = clampAxis(raw.minZ - cfg.inflateZ, raw.maxZ + cfg.inflateZ);
-        return new Box(x[0], y[0], z[0], x[1], y[1], z[1]);
+        return new AABB(x[0], y[0], z[0], x[1], y[1], z[1]);
     }
 
     /**
@@ -45,8 +44,8 @@ public class WallCollisionHandler {
         return new double[]{min, max};
     }
 
-    private static void tick(MinecraftClient client) {
-        if (client.player == null || client.world == null) return;
+    private static void tick(Minecraft client) {
+        if (client.player == null || client.level == null) return;
         if (client.player.isSpectator()) return;
 
         Iterator<Map.Entry<Long, Integer>> it = cooldowns.entrySet().iterator();
@@ -57,10 +56,10 @@ public class WallCollisionHandler {
         }
 
         WallConfig cfg = ConfigManager.get();
-        ClientPlayerEntity player = client.player;
+        LocalPlayer player = client.player;
 
         if (WallSimulator.isActive() || WallSimulatorMg.isActive()) {
-            Box playerBox = inflate(player.getBoundingBox(), cfg);
+            AABB playerBox = inflate(player.getBoundingBox(), cfg);
             // Namespaced so the two independent simulators' instance-id counters
             // (each restarting from 1) can never collide in the shared cooldown map.
             List<WallSimulator.SolidCell> mainCells = WallSimulator.isActive()
@@ -79,23 +78,23 @@ public class WallCollisionHandler {
         }
     }
 
-    private static void handleWall(ClientPlayerEntity player, Box playerBox, Box wallBox,
+    private static void handleWall(LocalPlayer player, AABB playerBox, AABB wallBox,
                                    long cellKey, WallConfig cfg) {
         if (!cfg.knockbackEnabled) return;
         if (!playerBox.intersects(wallBox)) return;
 
         if (cooldowns.containsKey(cellKey)) return;
 
-        Vec3d vel = player.getVelocity();
+        Vec3 vel = player.getDeltaMovement();
 
         double newX = Math.min(Math.max(vel.x, cfg.pushBackMin), cfg.pushBackMax);
-        double newY = (player.isOnGround() || Math.abs(vel.y) < 0.08)
+        double newY = (player.onGround() || Math.abs(vel.y) < 0.08)
                 ? Math.max(vel.y, cfg.verticalBoost)
                 : vel.y;
 
         double newZ = vel.z * 0.35;
 
-        player.setVelocity(newX, newY, newZ);
+        player.setDeltaMovement(newX, newY, newZ);
 
         if (cfg.cooldownTicks > 0) {
             cooldowns.put(cellKey, cfg.cooldownTicks);

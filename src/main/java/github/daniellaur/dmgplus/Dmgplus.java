@@ -4,9 +4,8 @@ import github.daniellaur.dmgplus.client.DmgplusClient;
 import io.netty.handler.codec.DecoderException;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
-import net.minecraft.network.PacketByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -17,8 +16,8 @@ public class Dmgplus implements ModInitializer {
     private static final int MIN_SPEEDPAD_BYTES    = 11;
     private static final int UUID_BYTES            = 16;
 
-    private static final PacketCodec<PacketByteBuf, DmgplusClient.WallSeedPayload> WALL_SEED_CODEC =
-            PacketCodec.of(
+    private static final StreamCodec<FriendlyByteBuf, DmgplusClient.WallSeedPayload> WALL_SEED_CODEC =
+            StreamCodec.ofMember(
                     (payload, buf) -> {
                         buf.writeLong(payload.seed());
                         buf.writeLong(payload.elapsedMillis());
@@ -26,13 +25,13 @@ public class Dmgplus implements ModInitializer {
                     buf -> new DmgplusClient.WallSeedPayload(buf.readLong(), buf.readLong())
             );
 
-    private static final PacketCodec<PacketByteBuf, DmgplusClient.WallStopPayload> WALL_STOP_CODEC =
-            PacketCodec.of((payload, buf) -> {}, buf -> new DmgplusClient.WallStopPayload());
+    private static final StreamCodec<FriendlyByteBuf, DmgplusClient.WallStopPayload> WALL_STOP_CODEC =
+            StreamCodec.ofMember((payload, buf) -> {}, buf -> new DmgplusClient.WallStopPayload());
 
     private static final int MIN_SPEEDPOINT_BYTES = 16;
 
-    private static final PacketCodec<PacketByteBuf, DmgplusClient.WallSeedMgPayload> WALL_SEED_MG_CODEC =
-            PacketCodec.of(
+    private static final StreamCodec<FriendlyByteBuf, DmgplusClient.WallSeedMgPayload> WALL_SEED_MG_CODEC =
+            StreamCodec.ofMember(
                     (payload, buf) -> {
                         buf.writeLong(payload.seed());
                         buf.writeLong(payload.elapsedMillis());
@@ -58,11 +57,11 @@ public class Dmgplus implements ModInitializer {
                     }
             );
 
-    private static final PacketCodec<PacketByteBuf, DmgplusClient.WallStopMgPayload> WALL_STOP_MG_CODEC =
-            PacketCodec.of((payload, buf) -> {}, buf -> new DmgplusClient.WallStopMgPayload());
+    private static final StreamCodec<FriendlyByteBuf, DmgplusClient.WallStopMgPayload> WALL_STOP_MG_CODEC =
+            StreamCodec.ofMember((payload, buf) -> {}, buf -> new DmgplusClient.WallStopMgPayload());
 
-    private static final PacketCodec<PacketByteBuf, DmgplusClient.WallVelocityPayload> WALL_VELOCITY_CODEC =
-            PacketCodec.of(
+    private static final StreamCodec<FriendlyByteBuf, DmgplusClient.WallVelocityPayload> WALL_VELOCITY_CODEC =
+            StreamCodec.ofMember(
                     (payload, buf) -> {
                         buf.writeDouble(payload.bdSpeed());
                         buf.writeDouble(payload.mgBdSpeed());
@@ -72,7 +71,7 @@ public class Dmgplus implements ModInitializer {
                             buf.readDouble(), buf.readDouble(), buf.readBoolean())
             );
 
-    private static final PacketCodec<PacketByteBuf, WallConfig> WALL_CONFIG_CODEC = PacketCodec.of(
+    private static final StreamCodec<FriendlyByteBuf, WallConfig> WALL_CONFIG_CODEC = StreamCodec.ofMember(
             (cfg, buf) -> {
                 buf.writeBoolean(cfg.knockbackEnabled);
                 buf.writeDouble(cfg.pushBackMin);
@@ -99,22 +98,22 @@ public class Dmgplus implements ModInitializer {
             }
     );
 
-    private static final PacketCodec<PacketByteBuf, DmgplusClient.HelloPayload> HELLO_CODEC =
-            PacketCodec.of(
-                    (payload, buf) -> buf.writeString(payload.version()),
-                    buf -> new DmgplusClient.HelloPayload(buf.readString())
+    private static final StreamCodec<FriendlyByteBuf, DmgplusClient.HelloPayload> HELLO_CODEC =
+            StreamCodec.ofMember(
+                    (payload, buf) -> buf.writeUtf(payload.version()),
+                    buf -> new DmgplusClient.HelloPayload(buf.readUtf())
             );
 
-    private static final PacketCodec<PacketByteBuf, DmgplusClient.BoostPadConfigPayload> BOOSTPAD_CONFIG_CODEC =
-            PacketCodec.of(
+    private static final StreamCodec<FriendlyByteBuf, DmgplusClient.BoostPadConfigPayload> BOOSTPAD_CONFIG_CODEC =
+            StreamCodec.ofMember(
                     (payload, buf) -> {
                         List<BoostPadConfig> configs = payload.configs();
                         buf.writeVarInt(configs.size());
                         for (BoostPadConfig cfg : configs) {
-                            buf.writeString(cfg.blockId());
+                            buf.writeUtf(cfg.blockId());
                             buf.writeDouble(cfg.horizontalSpeed());
                             buf.writeDouble(cfg.verticalSpeed());
-                            buf.writeString(cfg.soundId());
+                            buf.writeUtf(cfg.soundId());
                             buf.writeFloat(cfg.soundVolume());
                             buf.writeFloat(cfg.soundPitch());
                         }
@@ -127,10 +126,10 @@ public class Dmgplus implements ModInitializer {
                         List<BoostPadConfig> configs = new ArrayList<>();
                         for (int i = 0; i < count; i++) {
                             configs.add(new BoostPadConfig(
-                                    buf.readString(),
+                                    buf.readUtf(),
                                     buf.readDouble(),
                                     buf.readDouble(),
-                                    buf.readString(),
+                                    buf.readUtf(),
                                     buf.readFloat(),
                                     buf.readFloat()
                             ));
@@ -139,15 +138,15 @@ public class Dmgplus implements ModInitializer {
                     }
             );
 
-    private static final PacketCodec<PacketByteBuf, DmgplusClient.SpeedPadConfigPayload> SPEEDPAD_CONFIG_CODEC =
-            PacketCodec.of(
+    private static final StreamCodec<FriendlyByteBuf, DmgplusClient.SpeedPadConfigPayload> SPEEDPAD_CONFIG_CODEC =
+            StreamCodec.ofMember(
                     (payload, buf) -> {
                         List<SpeedPadConfig> configs = payload.configs();
                         buf.writeVarInt(configs.size());
                         for (SpeedPadConfig cfg : configs) {
-                            buf.writeString(cfg.blockId());
+                            buf.writeUtf(cfg.blockId());
                             buf.writeVarInt(cfg.amplifier());
-                            buf.writeString(cfg.soundId());
+                            buf.writeUtf(cfg.soundId());
                             buf.writeFloat(cfg.soundVolume());
                             buf.writeFloat(cfg.soundPitch());
                         }
@@ -160,9 +159,9 @@ public class Dmgplus implements ModInitializer {
                         List<SpeedPadConfig> configs = new ArrayList<>();
                         for (int i = 0; i < count; i++) {
                             configs.add(new SpeedPadConfig(
-                                    buf.readString(),
+                                    buf.readUtf(),
                                     buf.readVarInt(),
-                                    buf.readString(),
+                                    buf.readUtf(),
                                     buf.readFloat(),
                                     buf.readFloat()
                             ));
@@ -171,17 +170,17 @@ public class Dmgplus implements ModInitializer {
                     }
             );
 
-    private static final PacketCodec<PacketByteBuf, DmgplusClient.SpeedPadActivatePayload> SPEEDPAD_ACTIVATE_CODEC =
-            PacketCodec.of((payload, buf) -> {}, buf -> new DmgplusClient.SpeedPadActivatePayload());
+    private static final StreamCodec<FriendlyByteBuf, DmgplusClient.SpeedPadActivatePayload> SPEEDPAD_ACTIVATE_CODEC =
+            StreamCodec.ofMember((payload, buf) -> {}, buf -> new DmgplusClient.SpeedPadActivatePayload());
 
-    private static final PacketCodec<PacketByteBuf, DmgplusClient.BorderTintPayload> BORDER_TINT_CODEC =
-            PacketCodec.of(
+    private static final StreamCodec<FriendlyByteBuf, DmgplusClient.BorderTintPayload> BORDER_TINT_CODEC =
+            StreamCodec.ofMember(
                     (payload, buf) -> buf.writeBoolean(payload.outside()),
                     buf -> new DmgplusClient.BorderTintPayload(buf.readBoolean())
             );
 
-    private static final PacketCodec<PacketByteBuf, DmgplusClient.ShootPayload> COWSTRIKE_SHOOT_CODEC =
-            PacketCodec.of(
+    private static final StreamCodec<FriendlyByteBuf, DmgplusClient.ShootPayload> COWSTRIKE_SHOOT_CODEC =
+            StreamCodec.ofMember(
                     (payload, buf) -> {
                         buf.writeDouble(payload.ox());
                         buf.writeDouble(payload.oy());
@@ -214,8 +213,8 @@ public class Dmgplus implements ModInitializer {
                     }
             );
 
-    private static final PacketCodec<PacketByteBuf, DmgplusClient.StatePayload> COWSTRIKE_STATE_CODEC =
-            PacketCodec.of(
+    private static final StreamCodec<FriendlyByteBuf, DmgplusClient.StatePayload> COWSTRIKE_STATE_CODEC =
+            StreamCodec.ofMember(
                     (payload, buf) -> {
                         buf.writeBoolean(payload.inContext());
                         buf.writeInt(payload.ammo());
@@ -228,28 +227,28 @@ public class Dmgplus implements ModInitializer {
 
     @Override
     public void onInitialize() {
-        PayloadTypeRegistry.playC2S().register(DmgplusClient.HELLO_ID, HELLO_CODEC);
-        PayloadTypeRegistry.playC2S().register(DmgplusClient.SPEEDPAD_ACTIVATE_ID, SPEEDPAD_ACTIVATE_CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(DmgplusClient.HELLO_ID, HELLO_CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(DmgplusClient.SPEEDPAD_ACTIVATE_ID, SPEEDPAD_ACTIVATE_CODEC);
 
-        PayloadTypeRegistry.playS2C().register(DmgplusClient.WALL_SEED_ID, WALL_SEED_CODEC);
-        PayloadTypeRegistry.playS2C().register(DmgplusClient.WALL_STOP_ID, WALL_STOP_CODEC);
-        PayloadTypeRegistry.playS2C().register(DmgplusClient.WALL_SEED_MG_ID, WALL_SEED_MG_CODEC);
-        PayloadTypeRegistry.playS2C().register(DmgplusClient.WALL_STOP_MG_ID, WALL_STOP_MG_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(DmgplusClient.WALL_SEED_ID, WALL_SEED_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(DmgplusClient.WALL_STOP_ID, WALL_STOP_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(DmgplusClient.WALL_SEED_MG_ID, WALL_SEED_MG_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(DmgplusClient.WALL_STOP_MG_ID, WALL_STOP_MG_CODEC);
 
-        PayloadTypeRegistry.playS2C().register(
+        PayloadTypeRegistry.clientboundPlay().register(
                 DmgplusClient.WALL_CONFIG_ID,
-                WALL_CONFIG_CODEC.xmap(
+                WALL_CONFIG_CODEC.map(
                         DmgplusClient.ConfigPayload::new,
                         DmgplusClient.ConfigPayload::config
                 )
         );
 
-        PayloadTypeRegistry.playS2C().register(DmgplusClient.WALL_VELOCITY_ID, WALL_VELOCITY_CODEC);
-        PayloadTypeRegistry.playS2C().register(DmgplusClient.BOOSTPAD_CONFIG_ID, BOOSTPAD_CONFIG_CODEC);
-        PayloadTypeRegistry.playS2C().register(DmgplusClient.SPEEDPAD_CONFIG_ID, SPEEDPAD_CONFIG_CODEC);
-        PayloadTypeRegistry.playS2C().register(DmgplusClient.BORDER_TINT_ID, BORDER_TINT_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(DmgplusClient.WALL_VELOCITY_ID, WALL_VELOCITY_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(DmgplusClient.BOOSTPAD_CONFIG_ID, BOOSTPAD_CONFIG_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(DmgplusClient.SPEEDPAD_CONFIG_ID, SPEEDPAD_CONFIG_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(DmgplusClient.BORDER_TINT_ID, BORDER_TINT_CODEC);
 
-        PayloadTypeRegistry.playC2S().register(DmgplusClient.COWSTRIKE_SHOOT_ID, COWSTRIKE_SHOOT_CODEC);
-        PayloadTypeRegistry.playS2C().register(DmgplusClient.COWSTRIKE_STATE_ID, COWSTRIKE_STATE_CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(DmgplusClient.COWSTRIKE_SHOOT_ID, COWSTRIKE_SHOOT_CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(DmgplusClient.COWSTRIKE_STATE_ID, COWSTRIKE_STATE_CODEC);
     }
 }
