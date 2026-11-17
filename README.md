@@ -10,8 +10,8 @@ Block Dash from start to end in client sided. This removes wall rubberbanding, g
 ## 🔫 Cow Strike: Client Sided Hitscan
 Hitscan in Cow Strike if fully client sided. The client registers if the shooter hit a player with the DMG-47. It sends this packet to the server and damages the victim. Fighting players with higher ping can cause damage delay for the victim, since it takes time for this packet to travel to the server.
 
-## ⚔️ Super Clash & Skebs: Red Border Tint
-Adds a red tint around the border of the screen when the player is outside the border, to improve clarity if the player is outside the border or not. This packet originates from the same source when a player is outside the vanilla minecraft worldborder, but when this packet is send from the server players cannot place blocks either. The mod seperates the red tint from these other effects.  
+## 🗺️ Bingo: Topleft BingoCard
+The BingoCard in Bingo is shown on the client’s screen. Whenever the bingocard is turned on, the server tells every client with DMGplus to draw the card in the top-left corner, so players don’t need a map in their offhand and chat no longer covers the list. The server only sends a new image of the card when something changes, like a team completing an item. Drawing and placing the card on screen all takes place on the client. Players without the mod get the card as a map item in their offhand instead.
 
 ## 🏁 Theme Race: Client Sided Jumppads
 Jumppads around the server are client sided. Whenever a player jumps on a jumppad the client launches them instantly, so players don't experience a delay between jumping and being launched.
