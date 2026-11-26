@@ -1,0 +1,328 @@
+import github.daniellaur.dmgplus.client.microgame.*;
+import github.daniellaur.dmgplus.client.microgame.games.*;
+
+import javax.imageio.ImageIO;
+import java.awt.*;
+import java.awt.geom.AffineTransform;
+import java.awt.geom.Rectangle2D;
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.*;
+import java.util.List;
+import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+/**
+ * Dev tool, not part of the mod: renders the real microgame code to PNGs (with the real
+ * vanilla textures, read from Loom's cached Minecraft jar) and runs balance bots.
+ * See README.md next to this file for how to run it.
+ */
+public class Harness {
+
+    // ---------------------------------------------------------------- textures
+
+    static ZipFile mcJar;
+    static String skinPath = "entity/player/wide/steve";
+    static final Map<String, BufferedImage> TEXTURES = new HashMap<>();
+    static final Map<String, BufferedImage> TINTED = new HashMap<>();
+
+    static BufferedImage texture(String path) {
+        return TEXTURES.computeIfAbsent(path, p -> {
+            String name = "assets/minecraft/textures/" + (p.equals(Painter.SKIN) ? skinPath : p) + ".png";
+            ZipEntry entry = mcJar.getEntry(name);
+            if (entry == null) {
+                System.out.println("  missing texture: " + name);
+                return magenta();
+            }
+            try (InputStream in = mcJar.getInputStream(entry)) {
+                BufferedImage raw = ImageIO.read(in);
+                BufferedImage img = new BufferedImage(raw.getWidth(), raw.getHeight(), BufferedImage.TYPE_INT_ARGB);
+                img.getGraphics().drawImage(raw, 0, 0, null);
+                return img;
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        });
+    }
+
+    static BufferedImage magenta() {
+        BufferedImage img = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) img.setRGB(x, y, ((x / 8 + y / 8) % 2 == 0) ? 0xFFFF00FF : 0xFF000000);
+        return img;
+    }
+
+    static BufferedImage tinted(String path, int argb) {
+        if (argb == 0xFFFFFFFF) return texture(path);
+        return TINTED.computeIfAbsent(path + "#" + Integer.toHexString(argb), k -> {
+            BufferedImage src = texture(path);
+            BufferedImage out = new BufferedImage(src.getWidth(), src.getHeight(), BufferedImage.TYPE_INT_ARGB);
+            int ta = argb >>> 24, tr = (argb >> 16) & 255, tg = (argb >> 8) & 255, tb = argb & 255;
+            for (int y = 0; y < src.getHeight(); y++) {
+                for (int x = 0; x < src.getWidth(); x++) {
+                    int c = src.getRGB(x, y);
+                    int a = (c >>> 24) * ta / 255, r = ((c >> 16) & 255) * tr / 255, g = ((c >> 8) & 255) * tg / 255, b = (c & 255) * tb / 255;
+                    out.setRGB(x, y, (a << 24) | (r << 16) | (g << 8) | b);
+                }
+            }
+            return out;
+        });
+    }
+
+    // ---------------------------------------------------------------- Java2D painter
+
+    static final class J2DPainter implements Painter {
+        final Graphics2D g;
+        final Deque<AffineTransform> stack = new ArrayDeque<>();
+        final Font font = new Font(Font.MONOSPACED, Font.BOLD, 9);
+        AffineTransform base = new AffineTransform();
+
+        J2DPainter(Graphics2D g) {
+            this.g = g;
+            g.setFont(font);
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+        }
+
+        public void fill(float x0, float y0, float x1, float y1, int argb) {
+            if (x1 <= x0 || y1 <= y0) return;
+            g.setColor(new Color(argb, true));
+            g.fill(new Rectangle2D.Float(x0, y0, x1 - x0, y1 - y0));
+        }
+
+        public void texture(String texture, float x, float y, float w, float h,
+                            int u, int v, int uw, int vh, int texW, int texH, int argb) {
+            if (uw <= 0 || vh <= 0) return;
+            BufferedImage img = tinted(texture, argb);
+            AffineTransform t = g.getTransform();
+            g.translate(x, y);
+            g.scale(w / uw, h / vh);
+            g.drawImage(img, 0, 0, uw, vh, u, v, u + uw, v + vh, null);
+            g.setTransform(t);
+        }
+
+        public void text(String text, float x, float y, int argb, boolean shadow) {
+            if (shadow) {
+                int a = argb >>> 24;
+                g.setColor(new Color((a << 24) | ((argb & 0xFCFCFC) >> 2), true));
+                g.drawString(text, x + 1, y + 1 + 7);
+            }
+            g.setColor(new Color(argb, true));
+            g.drawString(text, x, y + 7);
+        }
+
+        public int textWidth(String text) { return Math.round(text.length() * 6f); }
+
+        public void styledText(String text, float x, float y, int argb, boolean shadow, boolean bold, boolean italic) {
+            Font old = g.getFont();
+            g.setFont(font.deriveFont((bold ? Font.BOLD : Font.PLAIN) | (italic ? Font.ITALIC : 0)));
+            text(text, x, y, argb, shadow);
+            if (bold) {
+                g.setColor(new Color(argb, true));
+                g.drawString(text, x + 0.5f, y + 7);
+            }
+            g.setFont(old);
+        }
+
+        public int styledWidth(String text, boolean bold) { return textWidth(text) + (bold ? text.length() : 0); }
+        public int lineHeight() { return 9; }
+        public void push() { stack.push(g.getTransform()); }
+        public void pop() { g.setTransform(stack.pop()); }
+        public void translate(float x, float y) { g.translate(x, y); }
+        public void scale(float sx, float sy) { g.scale(sx, sy); }
+        public void rotate(float radians) { g.rotate(radians); }
+
+        public void enableClip(int x0, int y0, int x1, int y1) {
+            AffineTransform t = g.getTransform();
+            g.setTransform(base);
+            g.setClip(x0, y0, x1 - x0, y1 - y0);
+            g.setTransform(t);
+        }
+
+        public void disableClip() {
+            AffineTransform t = g.getTransform();
+            g.setTransform(base);
+            g.setClip(null);
+            g.setTransform(t);
+        }
+    }
+
+    // ---------------------------------------------------------------- preview kit
+    // Game previews live in previews/<Name>Preview.java and use these helpers:
+    //   Harness.setup(args);                                   load textures, pick the out folder
+    //   Harness.play(game, round, speed, ms, seed, driver, "name", ticks...)   render a round to PNGs
+    //   Harness.simulate(game, speed, ms, seed, driver)        play a round headless, return the score
+
+    public static File OUT;
+    /** What the driver wants held this tick (left/right/up/down); set it from a Driver. */
+    public static MicrogameInput input = idle();
+
+    public static MicrogameInput idle() { return new MicrogameInput(false, false, false, false); }
+
+    public static MicrogameInput hold(boolean left, boolean right, boolean up, boolean down) {
+        return new MicrogameInput(left, right, up, down);
+    }
+
+    /** Called once per tick before the game ticks; tick 0 is the first tick of play. */
+    public interface Driver { void drive(Microgame game, int tick); }
+
+    static final String[] TEAM_NAMES = {"Red", "Orange", "Yellow", "Lime", "Green", "Blue", "Purple", "Pink"};
+    static final int[] TEAM_COLORS = {0xFF5555, 0xFFAA00, 0xFFFF55, 0x55FF55, 0x00AA00, 0x5555FF, 0xAA00AA, 0xFF55FF};
+
+    /**
+     * Stand-in for the plugin: in team games the player is on team Red (with the player's own
+     * score as Red's average) and the other 7 teams' averages grow at their own pace.
+     */
+    static final class FakeServer implements MicrogameController.Listener {
+        final double[] pace = {0, 1.15, 0.95, 0.8, 1.05, 0.6, 0.9, 0.7};
+        double expectedFinal = 50;
+        int myScore;
+
+        public void onResult(int round, boolean success, int timeMs) {}
+        public void onScore(int round, int score) { myScore = score; }
+        public void onSound(Sfx sfx) {}
+
+        TeamBoard board(float elapsed) {
+            int[] avg10 = new int[8];
+            avg10[0] = myScore * 10;
+            for (int i = 1; i < 8; i++) avg10[i] = (int) Math.round(expectedFinal * pace[i] * Draw.clamp01(elapsed) * 10);
+            List<TeamBoard.Standing> list = new ArrayList<>();
+            for (int i = 0; i < 8; i++) {
+                int rank = 1;
+                for (int j = 0; j < 8; j++) if (avg10[j] > avg10[i]) rank++;
+                list.add(new TeamBoard.Standing(TEAM_NAMES[i], TEAM_COLORS[i], avg10[i], 0, rank, i == 0));
+            }
+            return new TeamBoard(list);
+        }
+    }
+
+    /** The plugin's game schedule (keep in sync with MicrogameSession). */
+    public static float speedFor(int round) { return 1f + 1.5f * (round - 1) / 9f; }
+
+    public static void snapshot(MicrogameController c, long now, String name, int guiW, int guiH, int guiScale) throws Exception {
+        BufferedImage img = new BufferedImage(guiW * guiScale, guiH * guiScale, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = img.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF);
+        g.scale(guiScale, guiScale);
+        J2DPainter p = new J2DPainter(g);
+        p.base = g.getTransform();
+        c.render(p, guiW, guiH, guiScale, 0.5f, now);
+        g.dispose();
+        ImageIO.write(img, "png", new File(OUT, name + ".png"));
+    }
+
+    /**
+     * Plays one round through the real controller (1.5s intro, then play) and saves PNG
+     * snapshots at the given ticks (counted from the start of the intro: play starts at 30).
+     * Mouse aiming: call game.mouseMoved(...) from the driver. Returns the final score.
+     */
+    public static int play(Microgame game, int round, float speed, int durationMs, long seed, Driver driver,
+                           String name, int... snapTicks) throws Exception {
+        int W = 427, H = 240, S = 3; // a 1280x720 window at GUI scale 3
+        FakeServer server = new FakeServer();
+        MicrogameController c = new MicrogameController(server);
+        int introMs = 1500;
+        c.beginRound(round, 10, game, seed, speed, introMs, durationMs, 86, "Red", 0xFF5555, 0);
+        input = idle();
+        int snap = 0;
+        int last = snapTicks.length == 0 ? (introMs + durationMs) / 50 + 20 : snapTicks[snapTicks.length - 1];
+        for (int tick = 0; tick <= last; tick++) {
+            long now = tick * 50L;
+            if (tick * 50 >= introMs) driver.drive(game, tick - introMs / 50);
+            if (game.teamGame()) {
+                c.updateTeams(round, server.board((now - introMs) / (float) durationMs));
+            }
+            c.tick(input, now);
+            if (snap < snapTicks.length && tick == snapTicks[snap]) {
+                snapshot(c, now, name + "_" + snap + "_t" + tick, W, H, S);
+                snap++;
+            }
+        }
+        return game.score();
+    }
+
+    /** Plays a round headless (no intro, no rendering) and returns the score. */
+    public static int simulate(Microgame game, float speed, int durationMs, long seed, Driver driver) {
+        if (game.teamGame()) game.attachTeam(() -> TeamBoard.EMPTY);
+        game.start(seed, speed, durationMs, s -> {});
+        input = idle();
+        for (int tick = 0; tick < durationMs / 50; tick++) {
+            driver.drive(game, tick);
+            game.tick(input, true);
+            if (game.outcome() != Microgame.Outcome.PENDING) break;
+        }
+        return game.score();
+    }
+
+    // ---------------------------------------------------------------- setup
+
+    static Path findMinecraftJar(Path project) throws IOException {
+        String version = "";
+        Path props = project.resolve("gradle.properties");
+        if (Files.exists(props)) {
+            for (String line : Files.readAllLines(props)) {
+                if (line.startsWith("minecraft_version=")) version = line.substring(line.indexOf('=') + 1).trim();
+            }
+        }
+        Path cache = project.resolve(".gradle/loom-cache/minecraftMaven");
+        String v = version;
+        try (Stream<Path> files = Files.walk(cache)) {
+            List<Path> jars = files.filter(f -> {
+                String n = f.getFileName().toString();
+                return n.startsWith("minecraft-merged") && n.endsWith("-" + v + ".jar");
+            }).toList();
+            if (jars.isEmpty()) throw new IllegalStateException("No Minecraft " + v + " jar under " + cache + " (run a Gradle build first)");
+            return jars.getFirst();
+        }
+    }
+
+    /** args: [projectDir] [outDir]. Loads the vanilla textures and creates the output folder. */
+    public static void setup(String[] args) throws Exception {
+        Path project = Path.of(args.length > 0 ? args[0] : ".").toAbsolutePath().normalize();
+        OUT = new File(args.length > 1 ? args[1] : project.resolve("devtools/microgame-harness/out").toString());
+        OUT.mkdirs();
+        if (mcJar == null) mcJar = new ZipFile(findMinecraftJar(project).toFile());
+    }
+
+    // ---------------------------------------------------------------- framework previews
+
+    static final int GOLD = 0xF8E45C, LIGHT = 0xD6DCEE, BULLET = 0xA5B4FC, WHITE = 0xFFFFFF;
+
+    static MenuPage.Line line(String text, int color) { return MenuPage.Line.text(text, color); }
+
+    static MenuPage.Line bullet(String text, int color) { return new MenuPage.Line(" • ", BULLET, text, color, false, "", 0); }
+
+    static MenuPage.Line rank(int place, String name, int nameColor, String value) {
+        return new MenuPage.Line(" " + place + ".", place == 1 ? GOLD : LIGHT, name, nameColor, false, value, GOLD);
+    }
+
+    static void page(String name, MenuPage page, long showFor) throws Exception {
+        MicrogameController c = new MicrogameController(new FakeServer());
+        c.showPage(page, 0);
+        snapshot(c, showFor, name, 427, 240, 3);
+    }
+
+    /** Renders the menu pages (rules, countdown, results) and the waiting screen. */
+    public static void main(String[] args) throws Exception {
+        setup(args);
+        snapshot(new MicrogameController(new FakeServer()), 0, "page_waiting", 427, 240, 3);
+        page("page_welcome", new MenuPage(MenuPage.Kind.BOOKEND, 0, "Welcome to Super Steve!",
+                List.of(line("Play 10 Minecraft arcade games, right here in this menu!", LIGHT))), 1500);
+        page("page_rules", new MenuPage(MenuPage.Kind.RULES, 0, "Super Steve:", List.of(
+                bullet("The first 3 games are team games: your team's average score counts.", WHITE),
+                bullet("Then 7 solo games: everyone is ranked on their score.", WHITE),
+                bullet("for more on scoring visit www.dansminigames.net", LIGHT))), 2000);
+        page("page_countdown", new MenuPage(MenuPage.Kind.COUNTDOWN, 3, "", List.of()), 800);
+        page("page_gameover", new MenuPage(MenuPage.Kind.GAME_OVER, 0, "Game Over!", List.of()), 1000);
+        page("page_results", new MenuPage(MenuPage.Kind.RESULTS, 0, "Top 5 players in Super Steve:", List.of(
+                rank(1, "Kxpow", WHITE, "412"), rank(2, "Steve", WHITE, "398"), rank(3, "Alex", WHITE, "371"),
+                rank(4, "Notch", WHITE, "350"), rank(5, "Jeb", WHITE, "340"))), 2500);
+        page("page_standings", new MenuPage(MenuPage.Kind.RESULTS, 0, "The current event standings:", List.of(
+                rank(1, "Red Roosters", 0xFF5555, "4120"), rank(2, "Lime Lizards", 0x55FF55, "3980"),
+                rank(3, "Blue Butterflies", 0x5555FF, "3710"))), 2500);
+        System.out.println("written to " + OUT);
+    }
+}

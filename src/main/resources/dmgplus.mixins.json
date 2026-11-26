@@ -6,8 +6,14 @@
   "mixins": [
   ],
   "client": [
-    "EntityPushMixin",
-    "PositionCorrectMixin"
+    "BingoCardHandMixin",
+    "BingoCardHudMixin",
+    "BoostPadMixin",
+    "ClientInputAccessor",
+    "IntroCameraLockHudMixin",
+    "IntroCameraLockMouseMixin",
+    "IntroCameraLockOptionsMixin",
+    "LoadingScreenMovementLockMixin"
   ],
   "injectors": {
     "defaultRequire": 1
