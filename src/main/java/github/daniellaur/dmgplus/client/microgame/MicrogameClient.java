@@ -40,7 +40,7 @@ public final class MicrogameClient {
     }
 
     /** A menu page (rules, countdown, results): opens the Super Steve screen if needed. */
-    public static void page(MenuPage page) {
+    public static void page(github.daniellaur.dmgplus.client.screen.EventPage page) {
         openScreen().showPage(page);
     }
 

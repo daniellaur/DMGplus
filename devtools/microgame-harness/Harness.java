@@ -1,5 +1,6 @@
 import github.daniellaur.dmgplus.client.microgame.*;
 import github.daniellaur.dmgplus.client.microgame.games.*;
+import github.daniellaur.dmgplus.client.screen.EventPage;
 
 import javax.imageio.ImageIO;
 import java.awt.*;
@@ -27,19 +28,25 @@ public class Harness {
     // ---------------------------------------------------------------- textures
 
     static ZipFile mcJar;
+    /** The DMG resource pack (env DMG_PACK, or the newest zip in ../../resourcepack/dist), if found. */
+    static ZipFile packZip;
+    static PackFont packFont;
     static String skinPath = "entity/player/wide/steve";
     static final Map<String, BufferedImage> TEXTURES = new HashMap<>();
     static final Map<String, BufferedImage> TINTED = new HashMap<>();
 
     static BufferedImage texture(String path) {
         return TEXTURES.computeIfAbsent(path, p -> {
-            String name = "assets/minecraft/textures/" + (p.equals(Painter.SKIN) ? skinPath : p) + ".png";
-            ZipEntry entry = mcJar.getEntry(name);
+            String id = p.equals(Painter.SKIN) ? skinPath : p;
+            String ns = id.contains(":") ? id.substring(0, id.indexOf(':')) : "minecraft";
+            String name = "assets/" + ns + "/textures/" + id.substring(id.indexOf(':') + 1) + ".png";
+            ZipFile source = packZip != null && packZip.getEntry(name) != null ? packZip : mcJar;
+            ZipEntry entry = source.getEntry(name);
             if (entry == null) {
                 System.out.println("  missing texture: " + name);
                 return magenta();
             }
-            try (InputStream in = mcJar.getInputStream(entry)) {
+            try (InputStream in = source.getInputStream(entry)) {
                 BufferedImage raw = ImageIO.read(in);
                 BufferedImage img = new BufferedImage(raw.getWidth(), raw.getHeight(), BufferedImage.TYPE_INT_ARGB);
                 img.getGraphics().drawImage(raw, 0, 0, null);
@@ -78,12 +85,10 @@ public class Harness {
     static final class J2DPainter implements Painter {
         final Graphics2D g;
         final Deque<AffineTransform> stack = new ArrayDeque<>();
-        final Font font = new Font(Font.MONOSPACED, Font.BOLD, 9);
         AffineTransform base = new AffineTransform();
 
         J2DPainter(Graphics2D g) {
             this.g = g;
-            g.setFont(font);
             g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
         }
 
@@ -105,29 +110,34 @@ public class Harness {
         }
 
         public void text(String text, float x, float y, int argb, boolean shadow) {
-            if (shadow) {
-                int a = argb >>> 24;
-                g.setColor(new Color((a << 24) | ((argb & 0xFCFCFC) >> 2), true));
-                g.drawString(text, x + 1, y + 1 + 7);
-            }
-            g.setColor(new Color(argb, true));
-            g.drawString(text, x, y + 7);
+            packFont.draw(g, "minecraft:default", text, x, y, argb, shadow, false);
         }
 
-        public int textWidth(String text) { return Math.round(text.length() * 6f); }
+        public int textWidth(String text) { return Math.round(packFont.width("minecraft:default", text, false)); }
 
         public void styledText(String text, float x, float y, int argb, boolean shadow, boolean bold, boolean italic) {
-            Font old = g.getFont();
-            g.setFont(font.deriveFont((bold ? Font.BOLD : Font.PLAIN) | (italic ? Font.ITALIC : 0)));
-            text(text, x, y, argb, shadow);
-            if (bold) {
-                g.setColor(new Color(argb, true));
-                g.drawString(text, x + 0.5f, y + 7);
-            }
-            g.setFont(old);
+            packFont.draw(g, "minecraft:default", text, x, y, argb, shadow, bold);
         }
 
-        public int styledWidth(String text, boolean bold) { return textWidth(text) + (bold ? text.length() : 0); }
+        public int styledWidth(String text, boolean bold) { return Math.round(packFont.width("minecraft:default", text, bold)); }
+
+        public void fontText(String text, String font, float x, float y, int argb, boolean shadow) {
+            packFont.draw(g, font, text, x, y, argb, shadow, false);
+        }
+
+        public int fontWidth(String text, String font) { return Math.round(packFont.width(font, text, false)); }
+
+        public void quad(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3, int argb) {
+            java.awt.geom.Path2D.Float path = new java.awt.geom.Path2D.Float();
+            path.moveTo(x0, y0);
+            path.lineTo(x1, y1);
+            path.lineTo(x2, y2);
+            path.lineTo(x3, y3);
+            path.closePath();
+            g.setColor(new Color(argb, true));
+            g.fill(path);
+        }
+
         public int lineHeight() { return 9; }
         public void push() { stack.push(g.getTransform()); }
         public void pop() { g.setTransform(stack.pop()); }
@@ -285,44 +295,61 @@ public class Harness {
         OUT = new File(args.length > 1 ? args[1] : project.resolve("devtools/microgame-harness/out").toString());
         OUT.mkdirs();
         if (mcJar == null) mcJar = new ZipFile(findMinecraftJar(project).toFile());
+        if (packFont == null) {
+            Path pack = findPack(project);
+            if (pack != null) {
+                packZip = new ZipFile(pack.toFile());
+                System.out.println("resource pack: " + pack.getFileName());
+            } else {
+                System.out.println("no resource pack found (set DMG_PACK): vanilla font, no DMG glyphs");
+            }
+            packFont = new PackFont(packZip != null ? List.of(packZip, mcJar) : List.of(mcJar));
+        }
+    }
+
+    static Path findPack(Path project) throws IOException {
+        String env = System.getenv("DMG_PACK");
+        if (env != null && !env.isBlank()) return Path.of(env);
+        Path dist = project.resolve("../../resourcepack/dist").normalize();
+        if (!Files.isDirectory(dist)) return null;
+        try (Stream<Path> files = Files.list(dist)) {
+            return files.filter(f -> f.getFileName().toString().startsWith("DMG Resource Pack") && f.toString().endsWith(".zip"))
+                    .max(Comparator.comparingLong(f -> f.toFile().lastModified())).orElse(null);
+        }
     }
 
     // ---------------------------------------------------------------- framework previews
 
-    static final int GOLD = 0xF8E45C, LIGHT = 0xD6DCEE, BULLET = 0xA5B4FC, WHITE = 0xFFFFFF;
+    static final int LIGHT = 0xD6DCEE, WHITE = 0xFFFFFF;
 
-    static MenuPage.Line line(String text, int color) { return MenuPage.Line.text(text, color); }
-
-    static MenuPage.Line bullet(String text, int color) { return new MenuPage.Line(" • ", BULLET, text, color, false, "", 0); }
-
-    static MenuPage.Line rank(int place, String name, int nameColor, String value) {
-        return new MenuPage.Line(" " + place + ".", place == 1 ? GOLD : LIGHT, name, nameColor, false, value, GOLD);
-    }
-
-    static void page(String name, MenuPage page, long showFor) throws Exception {
+    static void page(String name, EventPage page, long showFor) throws Exception {
         MicrogameController c = new MicrogameController(new FakeServer());
         c.showPage(page, 0);
         snapshot(c, showFor, name, 427, 240, 3);
     }
 
-    /** Renders the menu pages (rules, countdown, results) and the waiting screen. */
+    static EventPage superSteve(EventPage.Kind kind, String title, int number, List<EventPage.Line> lines) {
+        return new EventPage(kind, "Super Steve", "GAME 4/8  •  2.0x POINTS", title, number, 0, 0, "", 0, lines);
+    }
+
+    /**
+     * Super Steve's waiting screen and a few of its menu pages, drawn through the real controller
+     * (the page designs themselves: previews/EventScreenPreview.java).
+     */
     public static void main(String[] args) throws Exception {
         setup(args);
         snapshot(new MicrogameController(new FakeServer()), 0, "page_waiting", 427, 240, 3);
-        page("page_welcome", new MenuPage(MenuPage.Kind.BOOKEND, 0, "Welcome to Super Steve!",
-                List.of(line("Play 10 Minecraft arcade games, right here in this menu!", LIGHT))), 1500);
-        page("page_rules", new MenuPage(MenuPage.Kind.RULES, 0, "Super Steve:", List.of(
-                bullet("The first 3 games are team games: your team's average score counts.", WHITE),
-                bullet("Then 7 solo games: everyone is ranked on their score.", WHITE),
-                bullet("for more on scoring visit www.dansminigames.net", LIGHT))), 2000);
-        page("page_countdown", new MenuPage(MenuPage.Kind.COUNTDOWN, 3, "", List.of()), 800);
-        page("page_gameover", new MenuPage(MenuPage.Kind.GAME_OVER, 0, "Game Over!", List.of()), 1000);
-        page("page_results", new MenuPage(MenuPage.Kind.RESULTS, 0, "Top 5 players in Super Steve:", List.of(
-                rank(1, "Kxpow", WHITE, "412"), rank(2, "Steve", WHITE, "398"), rank(3, "Alex", WHITE, "371"),
-                rank(4, "Notch", WHITE, "350"), rank(5, "Jeb", WHITE, "340"))), 2500);
-        page("page_standings", new MenuPage(MenuPage.Kind.RESULTS, 0, "The current event standings:", List.of(
-                rank(1, "Red Roosters", 0xFF5555, "4120"), rank(2, "Lime Lizards", 0x55FF55, "3980"),
-                rank(3, "Blue Butterflies", 0x5555FF, "3710"))), 2500);
+        page("page_title", superSteve(EventPage.Kind.TITLE, "", 0, List.of(
+                EventPage.Line.text("Play 10 Minecraft arcade games, right here in this menu!", LIGHT))), 1500);
+        page("page_rules", superSteve(EventPage.Kind.TEXT, "Super Steve:", 0, List.of(
+                EventPage.Line.bullet("The first 3 games are team games: your team's average score counts.", WHITE),
+                EventPage.Line.bullet("Then 7 solo games: everyone is ranked on their score.", WHITE),
+                EventPage.Line.bullet("for more on scoring visit www.dansminigames.net", LIGHT))), 2000);
+        page("page_countdown", superSteve(EventPage.Kind.COUNTDOWN, "", 3, List.of()), 800);
+        page("page_gameover", superSteve(EventPage.Kind.GAME_OVER, "", 0, List.of()), 1000);
+        page("page_results", superSteve(EventPage.Kind.LIST, "Top 5 players in Super Steve:", 0, List.of(
+                EventPage.Line.row(1, 5, "Kxpow", WHITE, "412", false), EventPage.Line.row(2, 0, "Steve", WHITE, "398", true),
+                EventPage.Line.row(3, 3, "Alex", WHITE, "371", false))), 2500);
         System.out.println("written to " + OUT);
     }
 }

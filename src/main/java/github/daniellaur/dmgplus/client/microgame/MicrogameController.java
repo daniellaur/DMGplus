@@ -1,5 +1,8 @@
 package github.daniellaur.dmgplus.client.microgame;
 
+import github.daniellaur.dmgplus.client.screen.EventPage;
+import github.daniellaur.dmgplus.client.screen.EventScreenView;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -59,7 +62,9 @@ public final class MicrogameController {
 
     private Phase phase = Phase.WAITING;
     private long phaseStartMs;
-    private MenuPage page;
+    private EventPage page;
+    /** When the current run of card pages began (the card slides in once, not per page). */
+    private long cardStartMs = -1;
     private Microgame game;
     private int round;
     private int totalRounds;
@@ -121,10 +126,18 @@ public final class MicrogameController {
     }
 
     /** A menu page from the server (rules, countdown, results...). Replaces whatever is showing. */
-    public void showPage(MenuPage newPage, long nowMs) {
+    public void showPage(EventPage newPage, long nowMs) {
+        boolean card = isCard(newPage);
+        if (!card) cardStartMs = -1;
+        else if (cardStartMs < 0 || phase != Phase.PAGE || !isCard(page)) cardStartMs = nowMs;
         page = newPage;
         game = null;
         setPhase(Phase.PAGE, nowMs);
+    }
+
+    private static boolean isCard(EventPage p) {
+        return p != null && (p.kind() == EventPage.Kind.TEXT || p.kind() == EventPage.Kind.EARNED
+                || p.kind() == EventPage.Kind.LIST || p.kind() == EventPage.Kind.STANDINGS);
     }
 
     /** Live standings for the current team round. */
@@ -238,6 +251,13 @@ public final class MicrogameController {
      *                      scale so pixel art stays crisp.
      */
     public void render(Painter p, int width, int height, int pixelsPerUnit, float partial, long nowMs) {
+        if (phase == Phase.PAGE && page != null) {
+            // Intro / outro pages use the whole window, in the same style as every other game's.
+            float t = (nowMs - phaseStartMs) / 1000f;
+            float cardT = cardStartMs < 0 ? t : (nowMs - cardStartMs) / 1000f;
+            EventScreenView.render(p, width, height, pixelsPerUnit, page, t, cardT);
+            return;
+        }
         // The classic darkened-dirt menu background.
         Draw.tile(p, "block/dirt", 0, 0, width, height, 32, COLOR_DIRT_TINT);
 
@@ -356,7 +376,7 @@ public final class MicrogameController {
                 int dots = (int) (nowMs / 400 % 4);
                 Draw.centeredText(p, "Get ready" + ".".repeat(dots), midX, midY + 22, COLOR_TEXT_DIM);
             }
-            case PAGE -> renderPage(p, t, nowMs, midX, midY);
+            case PAGE -> { }
             case INTRO -> renderIntro(p, partial, t, midX, midY);
             case PLAY -> game.render(p, partial);
             case RESULT -> renderResult(p, partial, t, midX, midY);
@@ -437,146 +457,5 @@ public final class MicrogameController {
             int dots = (int) (t * 2.5f) % 4;
             Draw.centeredText(p, "Waiting for the others" + ".".repeat(dots), midX, midY + 26, Draw.fade(COLOR_TEXT_DIM, subIn));
         }
-    }
-
-    // ---------------------------------------------------------------- menu pages
-    // Same colors and layout as the event's tellraw messages and titles: gold (#F8E45C) bold
-    // headers, " • " bullets in #A5B4FC, light text in #D6DCEE, ranks and scores in gold, and the
-    // countdown and "Game Over!" in the dmg:title font.
-
-    private static final int PAGE_GOLD = 0xFFF8E45C;
-    private static final int PAGE_LIGHT = 0xFFD6DCEE;
-    private static final int COUNTDOWN_GOLD = 0xFFF8E45C;
-    private static final int COUNTDOWN_3 = 0xFFFF5555;
-    private static final int COUNTDOWN_2 = 0xFFFFAA00;
-    private static final int COUNTDOWN_1 = 0xFF55FF55;
-    private static final int GAME_OVER_RED = 0xFFFF8A8A;
-
-    private void renderPage(Painter p, float t, long nowMs, float midX, float midY) {
-        Draw.tile(p, "block/dirt", 0, 0, CANVAS_W, CANVAS_H, 32, 0xFF505050);
-        if (page == null) return;
-        switch (page.kind()) {
-            case BOOKEND -> {
-                float in = Draw.easeOutBack(t / 0.35f);
-                PlayerDoll.face(p, midX - 12, 22, 24, Draw.WHITE);
-                if (in > 0) styled(p, page.title().trim(), midX, midY - 10, 1.6f * in, PAGE_GOLD, true);
-                float y = midY + 18;
-                for (MenuPage.Line line : page.lines()) {
-                    int color = Draw.fade(0xFF000000 | line.textColor(), (t - 0.2f) / 0.3f);
-                    for (String part : wrap(p, line.text().trim(), CANVAS_W - 40, false)) {
-                        styled(p, part, midX, y, 1f, color, line.bold());
-                        y += 11;
-                    }
-                }
-            }
-            case RULES -> {
-                float x = 20;
-                float y = 26;
-                styledLeft(p, page.title().trim(), x, y, 1.4f, PAGE_GOLD, true);
-                y += 26;
-                for (int i = 0; i < page.lines().size(); i++) {
-                    MenuPage.Line line = page.lines().get(i);
-                    float in = Draw.clamp01((t - 0.1f - i * 0.15f) / 0.25f);
-                    float lx = x + (1 - in) * 6;
-                    String prefix = line.prefix();
-                    float indent = prefix.isEmpty() ? 0 : p.styledWidth(prefix, false);
-                    if (!prefix.isEmpty()) styledLeft(p, prefix, lx, y, 1f, Draw.fade(0xFF000000 | line.prefixColor(), in), false);
-                    List<String> wrapped = wrap(p, line.text().trim(), CANVAS_W - x * 2 - indent, line.bold());
-                    for (String part : wrapped) {
-                        styledLeft(p, part, lx + indent, y, 1f, Draw.fade(0xFF000000 | line.textColor(), in), line.bold());
-                        y += 11;
-                    }
-                    y += 4;
-                }
-            }
-            case COUNTDOWN -> {
-                int n = page.number();
-                int color = switch (n) {
-                    case 3 -> COUNTDOWN_3;
-                    case 2 -> COUNTDOWN_2;
-                    case 1 -> COUNTDOWN_1;
-                    default -> COUNTDOWN_GOLD;
-                };
-                if (!page.title().isEmpty()) Draw.centeredText(p, page.title(), midX, 30, PAGE_LIGHT);
-                float s = 6f * (1 + 0.25f * (1 - Draw.easeOutCubic(t / 0.25f)));
-                titleFont(p, String.valueOf(n), midX, midY + 4, s, color);
-            }
-            case GAME_OVER -> {
-                float s = 4f * Draw.easeOutBack(t / 0.35f);
-                if (s > 0) titleFont(p, page.title().isEmpty() ? "Game Over!" : page.title(), midX, midY, s, GAME_OVER_RED);
-            }
-            case RESULTS -> {
-                float y = 18;
-                styled(p, page.title(), midX, y, 1.2f, PAGE_GOLD, true);
-                y += 22;
-                float left = 44;
-                float right = CANVAS_W - 44;
-                for (int i = 0; i < page.lines().size(); i++) {
-                    MenuPage.Line line = page.lines().get(i);
-                    float in = Draw.clamp01((t - 0.1f - i * 0.12f) / 0.25f);
-                    if (line.prefix().isEmpty() && line.right().isEmpty()) {
-                        // A plain sentence ("You earned 120.0 points this game.") is centered.
-                        styled(p, line.text().trim(), midX, y + 4, 1f, Draw.fade(0xFF000000 | line.textColor(), in), line.bold());
-                    } else {
-                        float x = left;
-                        if (!line.prefix().isEmpty()) {
-                            styledLeft(p, line.prefix(), x, y, 1f, Draw.fade(0xFF000000 | line.prefixColor(), in), false);
-                            x += p.styledWidth(line.prefix() + " ", false);
-                        }
-                        styledLeft(p, line.text(), x, y, 1f, Draw.fade(0xFF000000 | line.textColor(), in), line.bold());
-                        if (!line.right().isEmpty()) {
-                            int w = p.styledWidth(line.right(), false);
-                            p.styledText(line.right(), right - w, y - p.lineHeight() / 2f + 1,
-                                    Draw.fade(0xFF000000 | line.rightColor(), in), true, false, false);
-                        }
-                    }
-                    y += 13;
-                }
-            }
-        }
-    }
-
-    /** Text in the event's title font, centered on (cx, cy). */
-    private static void titleFont(Painter p, String text, float cx, float cy, float scale, int color) {
-        p.push();
-        p.translate(cx, cy);
-        p.scale(scale, scale);
-        p.fontText(text, MenuPage.TITLE_FONT, -p.fontWidth(text, MenuPage.TITLE_FONT) / 2f, -p.lineHeight() / 2f + 1, color, true);
-        p.pop();
-    }
-
-    /** Splits text into lines no wider than maxWidth, breaking between words. */
-    private static List<String> wrap(Painter p, String text, float maxWidth, boolean bold) {
-        List<String> lines = new ArrayList<>();
-        StringBuilder current = new StringBuilder();
-        for (String word : text.split(" ")) {
-            String candidate = current.isEmpty() ? word : current + " " + word;
-            if (!current.isEmpty() && p.styledWidth(candidate, bold) > maxWidth) {
-                lines.add(current.toString());
-                current = new StringBuilder(word);
-            } else {
-                current = new StringBuilder(candidate);
-            }
-        }
-        if (!current.isEmpty() || lines.isEmpty()) lines.add(current.toString());
-        return lines;
-    }
-
-    /** Styled text centered on (cx, cy) at a scale. */
-    private static void styled(Painter p, String text, float cx, float cy, float scale, int color, boolean bold) {
-        p.push();
-        p.translate(cx, cy);
-        p.scale(scale, scale);
-        p.styledText(text, -p.styledWidth(text, bold) / 2f, -p.lineHeight() / 2f + 1, color, true, bold, false);
-        p.pop();
-    }
-
-    /** Styled text with its left edge at x, vertically centered on y. */
-    private static void styledLeft(Painter p, String text, float x, float y, float scale, int color, boolean bold) {
-        p.push();
-        p.translate(x, y);
-        p.scale(scale, scale);
-        p.styledText(text, 0, -p.lineHeight() / 2f + 1, color, true, bold, false);
-        p.pop();
     }
 }

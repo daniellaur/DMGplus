@@ -18,7 +18,8 @@ public interface Painter {
      * Draws a region of a vanilla texture stretched over the rectangle (x, y, w, h).
      *
      * @param texture path under {@code assets/minecraft/textures/} without ".png", e.g.
-     *                "block/dirt", "item/diamond", or {@link #SKIN}
+     *                "block/dirt", "item/diamond", or {@link #SKIN}; "namespace:path" for
+     *                another namespace (e.g. "dmg:font/crown", from the resource pack)
      * @param u       region left, in texels
      * @param v       region top, in texels
      * @param uw      region width, in texels
@@ -61,6 +62,40 @@ public interface Painter {
     }
 
     int lineHeight();
+
+    /**
+     * A filled quadrilateral (corners in order, either winding). The default builds it from
+     * half-unit horizontal spans with {@link #fill}; painters that can draw polygons override it.
+     */
+    default void quad(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3, int argb) {
+        float[] xs = {x0, x1, x2, x3};
+        float[] ys = {y0, y1, y2, y3};
+        float top = Math.min(Math.min(y0, y1), Math.min(y2, y3));
+        float bottom = Math.max(Math.max(y0, y1), Math.max(y2, y3));
+        float step = 0.5f;
+        for (float y = top; y < bottom; y += step) {
+            float mid = y + step / 2;
+            float left = Float.MAX_VALUE, right = -Float.MAX_VALUE;
+            for (int i = 0; i < 4; i++) {
+                int j = (i + 1) & 3;
+                float ya = ys[i], yb = ys[j];
+                if ((mid >= ya && mid < yb) || (mid >= yb && mid < ya)) {
+                    float x = xs[i] + (mid - ya) / (yb - ya) * (xs[j] - xs[i]);
+                    left = Math.min(left, x);
+                    right = Math.max(right, x);
+                }
+            }
+            if (right > left) fill(left, y, right, y + step + 0.02f, argb);
+        }
+    }
+
+    default void tri(float x0, float y0, float x1, float y1, float x2, float y2, int argb) {
+        quad(x0, y0, x1, y1, x2, y2, x2, y2, argb);
+    }
+
+    /** Ends a frame: painters that batch shapes submit what is left. */
+    default void flush() {
+    }
 
     void push();
 

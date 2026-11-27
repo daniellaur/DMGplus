@@ -48,7 +48,7 @@ public final class MicrogameScreen extends Screen implements MicrogameController
         controller.roundScored(payload.round(), payload.points(), payload.total(), payload.placement());
     }
 
-    void showPage(MenuPage page) {
+    void showPage(github.daniellaur.dmgplus.client.screen.EventPage page) {
         controller.showPage(page, System.currentTimeMillis());
     }
 
@@ -207,7 +207,9 @@ public final class MicrogameScreen extends Screen implements MicrogameController
         var mouse = minecraft.mouseHandler;
         var window = minecraft.getWindow();
         controller.mouseMoved(mouse.xpos() * width / window.getScreenWidth(), mouse.ypos() * height / window.getScreenHeight());
-        controller.render(new GuiPainter(g, font), width, height, minecraft.getWindow().getGuiScale(),
+        GuiPainter painter = new GuiPainter(g, font);
+        controller.render(painter, width, height, minecraft.getWindow().getGuiScale(),
                 Math.clamp(partialTick, 0f, 1f), System.currentTimeMillis());
+        painter.flush();
     }
 }

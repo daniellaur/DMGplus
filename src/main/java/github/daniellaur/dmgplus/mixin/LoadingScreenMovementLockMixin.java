@@ -23,7 +23,7 @@ public class LoadingScreenMovementLockMixin {
 
     @Inject(method = "tick", at = @At("TAIL"))
     private void onTick(CallbackInfo ci) {
-        if (LoadingScreenRenderer.isShowing()) {
+        if (LoadingScreenRenderer.isShowing() || github.daniellaur.dmgplus.client.screen.EventScreenOverlay.isShowing()) {
             ClientInputAccessor accessor = (ClientInputAccessor) this;
             accessor.setKeyPresses(Input.EMPTY);
             accessor.setMoveVector(Vec2.ZERO);

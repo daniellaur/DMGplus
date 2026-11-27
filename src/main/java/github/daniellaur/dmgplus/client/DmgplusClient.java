@@ -201,6 +201,7 @@ public class DmgplusClient implements ClientModInitializer {
         BoostPadHandler.register();
         CowStrikeHitscan.register();
         LoadingScreenRenderer.register();
+        github.daniellaur.dmgplus.client.screen.EventScreenNetwork.register();
         BingoCardHud.register();
         HudNetwork.register();
         github.daniellaur.dmgplus.client.hud.HudBingo.register();
@@ -291,6 +292,7 @@ public class DmgplusClient implements ClientModInitializer {
         CowStrikeState.reset();
         IntroCameraLock.setIntroLocked(false);
         LoadingScreenRenderer.hide();
+        github.daniellaur.dmgplus.client.screen.EventScreenOverlay.hide();
         BingoCardHud.reset();
         HudState.reset();
     }

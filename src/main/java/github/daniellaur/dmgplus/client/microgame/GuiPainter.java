@@ -13,19 +13,27 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.PlayerModelType;
 import net.minecraft.world.entity.player.PlayerSkin;
 
+import github.daniellaur.dmgplus.client.ShapeMesh;
+import org.joml.Vector2f;
+
 import java.util.HashMap;
 import java.util.Map;
 
-/** {@link Painter} on top of Minecraft's GUI renderer. */
-final class GuiPainter implements Painter {
+/**
+ * {@link Painter} on top of Minecraft's GUI renderer. Polygons ({@link #quad}) are batched into
+ * a {@link ShapeMesh} that is submitted before the next fill or texture, so draw order holds.
+ */
+public final class GuiPainter implements Painter {
 
     private static final Map<String, Identifier> TEXTURES = new HashMap<>();
 
     private final GuiGraphicsExtractor g;
     private final Font font;
+    private final Vector2f tmp = new Vector2f();
     private Identifier skin;
+    private ShapeMesh shapes;
 
-    GuiPainter(GuiGraphicsExtractor g, Font font) {
+    public GuiPainter(GuiGraphicsExtractor g, Font font) {
         this.g = g;
         this.font = font;
     }
@@ -33,6 +41,7 @@ final class GuiPainter implements Painter {
     @Override
     public void fill(float x0, float y0, float x1, float y1, int argb) {
         if (x1 <= x0 || y1 <= y0 || (argb >>> 24) == 0) return;
+        flush();
         // fill() only takes ints; drawing a unit square through the pose keeps sub-pixel
         // positions, so things glide instead of snapping a whole canvas unit at a time.
         g.pose().pushMatrix();
@@ -46,14 +55,43 @@ final class GuiPainter implements Painter {
     public void texture(String texture, float x, float y, float w, float h,
                         int u, int v, int uw, int vh, int texW, int texH, int argb) {
         if (uw <= 0 || vh <= 0 || w == 0 || h == 0 || (argb >>> 24) == 0) return;
-        Identifier id = SKIN.equals(texture) ? skin() : TEXTURES.computeIfAbsent(texture,
-                t -> Identifier.withDefaultNamespace("textures/" + t + ".png"));
+        flush();
+        Identifier id = SKIN.equals(texture) ? skin() : TEXTURES.computeIfAbsent(texture, GuiPainter::textureId);
         // Same trick as fill(): blit the region at texel size and let the pose stretch it.
         g.pose().pushMatrix();
         g.pose().translate(x, y);
         g.pose().scale(w / uw, h / vh);
         g.blit(RenderPipelines.GUI_TEXTURED, id, 0, 0, u, v, uw, vh, uw, vh, texW, texH, argb);
         g.pose().popMatrix();
+    }
+
+    private static Identifier textureId(String texture) {
+        int colon = texture.indexOf(':');
+        return colon < 0
+                ? Identifier.withDefaultNamespace("textures/" + texture + ".png")
+                : Identifier.fromNamespaceAndPath(texture.substring(0, colon), "textures/" + texture.substring(colon + 1) + ".png");
+    }
+
+    @Override
+    public void quad(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3, int argb) {
+        if ((argb >>> 24) == 0) return;
+        if (shapes == null) shapes = new ShapeMesh(g.guiWidth(), g.guiHeight());
+        // The mesh has its own (identity) pose, so the corners go in already transformed.
+        float[] c = {x0, y0, x1, y1, x2, y2, x3, y3};
+        for (int i = 0; i < 4; i++) {
+            g.pose().transformPosition(c[i * 2], c[i * 2 + 1], tmp);
+            c[i * 2] = tmp.x;
+            c[i * 2 + 1] = tmp.y;
+        }
+        shapes.quad(c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], argb);
+    }
+
+    @Override
+    public void flush() {
+        if (shapes != null) {
+            g.guiRenderState.addGuiElement(shapes);
+            shapes = null;
+        }
     }
 
     private Identifier skin() {
@@ -154,6 +192,7 @@ final class GuiPainter implements Painter {
 
     @Override
     public void enableClip(int x0, int y0, int x1, int y1) {
+        flush();
         // The scissor rectangle may be transformed by the current pose; the interface promises
         // screen coordinates, so set it with an identity pose.
         g.pose().pushMatrix();
@@ -164,6 +203,7 @@ final class GuiPainter implements Painter {
 
     @Override
     public void disableClip() {
+        flush();
         g.disableScissor();
     }
 }
